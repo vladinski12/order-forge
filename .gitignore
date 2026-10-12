@@ -1,0 +1,30 @@
+# Local env files
+.env
+.env.*
+!.env.example
+services/*/.env
+
+# Node
+node_modules/
+dist/
+
+# Java (Maven / Gradle)
+target/
+build/
+.gradle/
+
+# IDEs
+.idea/
+*.iml
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+
+# OS junk
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+*~
