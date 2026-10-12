@@ -1,0 +1,12 @@
+# Git hooks. Install once per clone: lefthook install
+# https://lefthook.dev/configuration/
+
+pre-commit:
+  jobs:
+    - name: gitleaks
+      run: gitleaks git --pre-commit --staged --redact --verbose
+
+commit-msg:
+  jobs:
+    - name: commitlint
+      run: npx --yes -p @commitlint/cli@21.2.3 -p @commitlint/config-conventional@21.2.3 commitlint --edit {1}

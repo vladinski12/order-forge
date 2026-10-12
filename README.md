@@ -84,6 +84,31 @@ Runtime hardening: non-root distroless/alpine images, read-only root filesystems
 
 Threat model: a STRIDE pass in `docs/threat-model.md`, updated as the system grows, with each accepted risk and its rationale.
 
+## Git hooks
+
+Managed by [lefthook](https://lefthook.dev) (`lefthook.yml`):
+
+- **pre-commit:** gitleaks scans staged changes; a detected secret blocks the commit.
+- **commit-msg:** commitlint enforces [Conventional Commits](https://www.conventionalcommits.org) (`commitlint.config.mjs`), run via `npx` so no `package.json` is needed. Requires Node.
+
+Install the tools once per machine:
+
+```sh
+# Fedora (neither is packaged in the Fedora repos)
+go env -w GOBIN=$HOME/.local/bin   # already on PATH
+go install github.com/zricethezav/gitleaks/v8@v8.30.1
+GOTOOLCHAIN=go1.27.0 go install github.com/evilmartians/lefthook/v2@v2.2.1   # needs Go >= 1.27
+
+# Windows
+scoop install gitleaks lefthook
+```
+
+Then, once per clone:
+
+```sh
+lefthook install
+```
+
 ## Running it
 
 Nothing runnable yet. Setup instructions will land here with the first working service.
