@@ -8,7 +8,7 @@ A polyglot, event-driven order processing platform built to production standards
 
 ## Architecture
 
-```
+```text
                         ┌──────────────────────────────────────────┐
                         │              kind (Kubernetes)           │
                         │                                          │
@@ -90,7 +90,7 @@ Nothing runnable yet. Setup instructions will land here with the first working s
 
 ## Repository layout
 
-```
+```text
 services/
   gateway/          Go
   orders/           NestJS
