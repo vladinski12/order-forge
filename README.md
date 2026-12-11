@@ -8,31 +8,29 @@ A polyglot, event-driven order processing platform built to production standards
 
 ## Architecture
 
-```text
-                        ┌──────────────────────────────────────────┐
-                        │              kind (Kubernetes)           │
-                        │                                          │
-  client ──HTTPS──▶ ┌───┴────────┐    REST     ┌────────────────┐  │
-                    │  gateway   │────────────▶│ orders-service │  │
-                    │   (Go)     │             │  (NestJS/TS)   │  │
-                    │ JWT · rate │             │   Postgres     │  │
-                    │ limiting   │             └───────┬────────┘  │
-                    └───┬────────┘                     │ outbox    │
-                        │                       order.* events     │
-                        │                              ▼           │
-                        │                      ┌──────────────┐    │
-                        │                      │   RabbitMQ   │    │
-                        │                      └──────┬───────┘    │
-                        │                             ▼            │
-                        │                    ┌─────────────────┐   │
-                        │                    │ ledger-service  │   │
-                        │                    │  (Spring Boot)  │   │
-                        │                    │    Postgres     │   │
-                        │                    └─────────────────┘   │
-                        └──────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    client([client])
 
-  Terraform ──▶ LocalStack (S3: invoices · Secrets Manager: service creds)
-  GitHub Actions ──▶ lint · test · secrets · SAST · SCA · image scan · SBOM · sign · DAST
+    subgraph kind["kind (Kubernetes)"]
+        gateway["gateway (Go)<br/>JWT · rate limiting"]
+        orders["orders-service (NestJS/TS)"]
+        ordersdb[("Postgres")]
+        rabbit{{"RabbitMQ"}}
+        ledger["ledger-service (Spring Boot)"]
+        ledgerdb[("Postgres")]
+
+        gateway -- REST --> orders
+        orders --- ordersdb
+        orders -- "outbox: order.* events" --> rabbit
+        rabbit --> ledger
+        ledger --- ledgerdb
+    end
+
+    client -- HTTPS --> gateway
+
+    terraform["Terraform"] --> localstack["LocalStack<br/>S3: invoices · Secrets Manager: service creds"]
+    gha["GitHub Actions"] --> gates["lint · test · secrets · SAST · SCA ·<br/>image scan · SBOM · sign · DAST"]
 ```
 
 ### Request flow
