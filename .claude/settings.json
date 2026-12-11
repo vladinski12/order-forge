@@ -8,7 +8,11 @@
       "Bash(git diff *)",
       "Bash(git log *)",
       "Bash(git show *)",
-      "Bash(git branch --show-current)"
+      "Bash(git branch --show-current)",
+      "Bash(gh auth status)",
+      "Bash(gh ruleset list *)",
+      "Bash(gh ruleset view *)",
+      "Bash(gh ruleset check *)"
     ],
     "deny": [
       "Bash(git push *)",
@@ -29,8 +33,12 @@
       "Bash(gh release delete *)",
       "Bash(gh secret *)",
       "Bash(gh variable *)",
-      "Bash(gh ruleset *)",
-      "Bash(gh auth *)"
+      "Bash(gh auth login *)",
+      "Bash(gh auth logout *)",
+      "Bash(gh auth refresh *)",
+      "Bash(gh auth switch *)",
+      "Bash(gh auth setup-git *)",
+      "Bash(gh auth token *)"
     ]
   },
   "sandbox": {
