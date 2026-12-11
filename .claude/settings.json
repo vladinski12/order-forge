@@ -9,6 +9,7 @@
       "Bash(git log *)",
       "Bash(git show *)",
       "Bash(git branch --show-current)",
+      "Bash(git switch *)",
       "Bash(gh auth status)",
       "Bash(gh ruleset list *)",
       "Bash(gh ruleset view *)",
@@ -45,6 +46,7 @@
     "enabled": true,
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
+    "excludedCommands": ["git switch *"],
     "network": {
       "allowedDomains": [
         "api.github.com",
