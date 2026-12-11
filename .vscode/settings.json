@@ -1,8 +1,8 @@
 {
-    "cSpell.enabled": false,
-    "github.copilot.chat.commitMessageGeneration.instructions": [
-        {
-            "text": "Use Conventional Commits, validated by commitlint (commitlint.config.mjs). Header format: type(scope): subject. Allowed types: feat, fix, test, refactor, docs, chore, ci, build, perf. Optional scope, one of: ledger, gateway, orders, deploy, ci, docs, deps. Subject in imperative mood, starting lowercase, no trailing period. Header max 72 characters. Optional body after a blank line explaining why."
-        }
-    ]
+  "cSpell.enabled": false,
+  "github.copilot.chat.commitMessageGeneration.instructions": [
+    {
+      "text": "Use Conventional Commits, validated by commitlint (commitlint.config.mjs). Header format: type(scope): subject. Allowed types: feat, fix, test, refactor, docs, chore, ci, build, perf. Optional scope, one of: ledger, gateway, orders, deploy, ci, docs, deps. Subject in imperative mood, starting lowercase, no trailing period. Header max 72 characters. Optional body after a blank line explaining why."
+    }
+  ]
 }
