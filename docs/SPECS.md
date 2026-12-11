@@ -1,20 +1,170 @@
-Write it yourself. The June `SPECS.md` was my design, not yours, and writing the spec is exactly the system-design practice you need. Use my old version as something to argue with, not to copy.
+# OrderForge — Specification
 
-**Don't spec the whole platform up front.** That's weeks of planning before any code, and it's the comfortable kind of work you tend to drift to. Write a short system section, then a full section **only for the ledger**. Spec each other service when you get to it.
+## 1. Scope
 
-**Skeleton:**
+OrderForge takes orders, records the money for each order in a double-entry ledger, and marks the order confirmed once the ledger has recorded it.
 
-1. **Scope.** One paragraph on what's in and what's deliberately out, such as no real payments, no frontend, no multi-tenancy.
-2. **Domain flow.** The numbered checkout → outbox → ledger → confirmed flow, including the failure path. If you can't write the failure path, you don't understand the design yet.
-3. **Event contract.** The envelope fields and why each exists (`messageId`, `type`, `version`, `occurredAt`, payload). The rules: money as integer minor units plus currency, unknown fields tolerated, and a breaking change means a new version.
-4. **Ledger service, in full:**
-   - **Data model.** Tables, columns, types, constraints. Commit to actual columns; this is the part you dodged in the mock interview.
-   - **Invariants**, and where each is enforced: in code, in the DB, or both.
-   - **Idempotency.** What the dedup key is, where it's stored, and what happens on a duplicate.
-   - **Failure handling.** Retry policy, when a message goes to the dead-letter queue, how replay works.
-   - **API.** The read endpoints and who can call them.
-   - **Tests.** What proves the invariants hold.
-5. **Non-functional requirements.** Pick 2–3 you'll actually verify, not a wishlist.
-6. **Open questions.** Everything you haven't decided yet, written down rather than silently skipped.
+In scope:
 
-**When it's done:** for section 4, someone else could implement the ledger without asking you a question. When you've drafted it, paste it here and I'll review it like a skeptical senior engineer would.
+- Order placement and status
+- Double-entry ledger recording
+- Event publishing and consumption (RabbitMQ, outbox)
+
+Out of scope:
+
+- Real payments (simulated)
+- Frontend
+- Ledger corrections (reversal transactions), for now
+- Hosting and deployment, for now
+
+## 2. Architecture overview
+
+Services:
+
+1) **Gateway**: JWT auth, routing, rate limiting. Stateless.
+2) **Orders**: accepts orders, owns order state.
+3) **Ledger**: records balanced transactions.
+
+Communication:
+
+- Client → Gateway → Orders: sync REST (the client needs an immediate answer).
+- Orders ↔ Ledger: async events (Ledger can be down without blocking checkout).
+
+Data ownership: each service owns its own database. No service reads another's database; data is shared only through events or APIs.
+
+## 3. Domain flow
+
+### 3.1 Happy path
+
+1) Client sends `POST /orders` through the Gateway.
+2) Gateway authenticates and forwards to Orders.
+3) Orders saves the order (`PENDING`) and an `order.placed` outbox row in **one DB transaction**, then returns `202 Accepted`.
+4) Orders' outbox relay publishes `order.placed`.
+5) Ledger consumes it and writes the transaction, entries, and a `ledger.recorded` outbox row in **one DB transaction**, then acks.
+6) Ledger's outbox relay publishes `ledger.recorded`.
+7) Orders consumes it and sets the order to `CONFIRMED`.
+8) Client polls `GET /orders/{id}` to see the status.
+
+Outbox relay: a background process that reads the outbox table and publishes messages to RabbitMQ. It runs in a separate transaction from the main service logic, so a crash never loses a message.
+Simply put, the outbox relay is a "publish after commit" mechanism.
+
+### 3.2 Failure paths
+
+- **Ledger down:** `order.placed` stays in the queue and is processed when Ledger is back.
+- **Duplicate delivery:** the insert violates `UNIQUE(message_id)`, the transaction rolls back, and the message is acked as already processed.
+- **Poison message (malformed):** sent straight to the DLQ without retries.
+- **Transient error (e.g. DB timeout):** retried, then sent to the DLQ.
+- **Orders crashes after commit, before publish:** the outbox row is still there, so the relay publishes it on restart.
+- **Ledger crashes after commit, before publish:** same; the outbox row is still there, so `ledger.recorded` is still sent.
+
+## 4. Event contract
+
+### 4.1 Envelope
+
+| Field | Why |
+| --- | --- |
+| `messageId` | Deduplication key |
+| `type` | Routing and dispatch |
+| `version` | Schema evolution |
+| `occurredAt` | Ordering and debugging |
+| `payload` | Event data |
+
+Rules:
+
+- Money is integer minor units plus `currency`. No floats.
+- Consumers ignore unknown fields.
+- New fields are optional. A breaking change means a new `version`.
+
+### 4.2 Event types
+
+#### `order.placed`
+
+- **Producer:** Orders
+- **Consumer:** Ledger
+- **Payload:** `orderId`, `customerId`, `totalAmount` (minor units), `currency`
+
+#### `ledger.recorded`
+
+- **Producer:** Ledger
+- **Consumer:** Orders
+- **Payload:** `orderId`, `transactionId`
+
+## 5. Ledger service
+
+### 5.1 Responsibility
+
+Consumes `order.placed`, writes one balanced transaction per order, and publishes `ledger.recorded`.
+
+### 5.2 Data model
+
+#### `accounts`
+
+- `id`: UUID, PK
+- `name`: TEXT, NOT NULL
+
+Balance = sum of the account's entries. No balance column.
+
+#### `transactions`
+
+- `id`: UUID, PK
+- `message_id`: TEXT, NOT NULL, UNIQUE
+- `order_id`: UUID, NOT NULL, UNIQUE
+- `currency`: CHAR(3), NOT NULL
+- `created_at`: TIMESTAMPTZ, NOT NULL
+
+#### `entries`
+
+- `id`: UUID, PK
+- `transaction_id`: UUID, NOT NULL, FK → `transactions.id`
+- `account_id`: UUID, NOT NULL, FK → `accounts.id`
+- `amount`: BIGINT, NOT NULL, `CHECK (amount > 0)`
+- `type`: TEXT, NOT NULL, `CHECK (type IN ('DEBIT','CREDIT'))`
+
+### 5.3 Invariants
+
+1) **Debits = credits per transaction.** Enforced by a Postgres `CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED` that checks the sums at commit.
+2) **One currency per transaction.** Currency is stored on the transaction, not on entries.
+3) **Immutable.** The service's DB user has no `UPDATE` or `DELETE` on ledger tables.
+4) **One transaction per order.** `UNIQUE(order_id)`.
+
+### 5.4 Idempotency
+
+- **Key:** `message_id` (redelivery) and `order_id` (business duplicate).
+- **Second copy:** the insert hits a UNIQUE violation, rolls back, and is acked as already processed.
+- **Concurrent copies:** same; the database lets only one insert win. No locks needed.
+
+### 5.5 Messaging
+
+- **Consumes:** `order.placed`. **Publishes:** `ledger.recorded` (through the outbox).
+- **Ack:** after the DB commit, so a crash never loses a message.
+- **Retries:** transient errors only, up to 5 times, then DLQ. Permanent errors go straight to the DLQ.
+- **Replay:** move the message from the DLQ back to `order.placed`. Idempotency makes this safe.
+
+### 5.6 API
+
+`GET /ledger/entries`: returns `id`, `transaction_id`, `account_id`, `amount`, `type`. Admin only.
+
+No write endpoints. Ledger is written only through events.
+
+### 5.7 Testing
+
+One test per invariant:
+
+- An unbalanced transaction is rejected by the DB.
+- Two concurrent copies of the same message produce one transaction.
+- The same order with two different `messageId`s produces one transaction.
+- An `UPDATE` on `entries` is denied.
+
+## 6. Non-functional requirements
+
+- A duplicate message never produces a second transaction (test in 5.7).
+- An event is never lost between DB commit and publish (outbox).
+
+## 7. Security
+
+<!-- Link to docs/threat-model.md. List the decisions the threat model forced into this spec. -->
+
+## 8. Open questions
+
+- Retry backoff: RabbitMQ has no native backoff. Use TTL delay queues or in-process retries?
+- Which ledger accounts does an order debit and credit?

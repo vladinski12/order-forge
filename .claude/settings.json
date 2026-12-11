@@ -1,0 +1,60 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(go test *)",
+      "Bash(npm test *)",
+      "Bash(npm run test *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git branch --show-current)"
+    ],
+    "deny": [
+      "Bash(git push *)",
+      "Bash(git reset --hard *)",
+      "Bash(git clean *)",
+      "Bash(git checkout -- *)",
+      "Bash(git restore *)",
+      "Bash(git branch -D *)",
+      "Bash(git stash drop *)",
+      "Bash(git stash clear *)",
+      "Bash(rm -rf *)",
+      "Bash(rm -fr *)",
+      "Bash(rm -r *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *)",
+      "Bash(gh repo delete *)",
+      "Bash(gh repo edit *)",
+      "Bash(gh release delete *)",
+      "Bash(gh secret *)",
+      "Bash(gh variable *)",
+      "Bash(gh ruleset *)",
+      "Bash(gh auth *)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "allowedDomains": [
+        "api.github.com",
+        "proxy.golang.org",
+        "sum.golang.org",
+        "registry.npmjs.org",
+        "repo.maven.apache.org",
+        "repo1.maven.org",
+        "semgrep.dev"
+      ]
+    },
+    "filesystem": {
+      "allowWrite": [
+        "~/.cache/go-build",
+        "~/go/pkg/mod",
+        "~/.npm",
+        "~/.m2"
+      ]
+    }
+  }
+}
