@@ -12,6 +12,7 @@
       "Bash(git switch *)",
       "Bash(git push *)",
       "Bash(git fetch *)",
+      "Bash(git pull *)",
       "Bash(gh auth status)",
       "Bash(gh ruleset list *)",
       "Bash(gh ruleset view *)",
@@ -39,7 +40,6 @@
       "Bash(rm -fr *)",
       "Bash(rm -r *)",
       "Bash(gh pr merge *)",
-      "Bash(gh api *)",
       "Bash(gh repo delete *)",
       "Bash(gh repo edit *)",
       "Bash(gh release delete *)",
@@ -53,14 +53,15 @@
       "Bash(gh auth token *)"
     ],
     "ask": [
-      "Bash(git branch -D *)"
+      "Bash(git branch -D *)",
+      "Bash(gh api *)"
     ]
   },
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,
-    "allowUnsandboxedCommands": false,
-    "excludedCommands": ["git switch *", "git push *", "git fetch *"],
+    "allowUnsandboxedCommands": true,
+    "excludedCommands": ["git switch *", "git push *", "git fetch *", "git pull *"],
     "network": {
       "allowedDomains": [
         "api.github.com",
