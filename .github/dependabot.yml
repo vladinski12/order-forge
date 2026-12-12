@@ -7,9 +7,8 @@ updates:
     # Let a release age before adopting it (supply-chain hygiene).
     cooldown:
       default-days: 7
-    groups:
-      actions:
-        patterns: ["*"]
+    # No groups: a grouped title appends "in the <name> group", which pushes
+    # it past the 72-char header limit that pr-title enforces.
     commit-message:
       prefix: ci
       include: scope # -> "ci(deps): bump ..."
