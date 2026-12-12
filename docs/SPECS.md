@@ -113,11 +113,17 @@ Consumes `order.placed`, writes one balanced transaction per order, and publishe
 
 ### 5.2 Data model
 
+#### `currencies`
+
+- `code`: CHAR(3), PK (ISO 4217, e.g. `EUR`)
+
+The currencies the ledger accepts, seeded by migration (EUR in V1); the service never creates them. `accounts` and `transactions` reference it, so an unknown code is rejected with SQLSTATE `23503` (foreign key violation). Rows are never changed or deleted (§5.3).
+
 #### `accounts`
 
 - `id`: UUID, PK
 - `name`: TEXT, NOT NULL
-- `currency`: CHAR(3), NOT NULL, `CHECK (currency ~ '^[A-Z]{3}$')`
+- `currency`: CHAR(3), NOT NULL, FK → `currencies.code`
 - `UNIQUE (name, currency)`
 
 Balance = sum of the account's entries. No balance column. Accounts are seeded by migration with fixed ids; the service never creates them. An account can be renamed, but its `currency` never changes and it is never deleted (§5.3).
@@ -127,7 +133,7 @@ Balance = sum of the account's entries. No balance column. Accounts are seeded b
 - `id`: UUID, PK
 - `message_id`: TEXT, NOT NULL, UNIQUE, 1 to 128 characters
 - `order_id`: UUID, NOT NULL, UNIQUE
-- `currency`: CHAR(3), NOT NULL, `CHECK (currency ~ '^[A-Z]{3}$')`
+- `currency`: CHAR(3), NOT NULL, FK → `currencies.code`
 - `created_at`: TIMESTAMPTZ, NOT NULL, default `now()`
 
 #### `entries`
@@ -156,13 +162,13 @@ For each supported currency there is one pair of accounts:
 - `payments-clearing`: asset, the money the (simulated) payment provider owes us.
 - `sales-revenue`: revenue.
 
-Each order debits `payments-clearing` and credits `sales-revenue` with `totalAmount`. The supported currencies are those with seeded accounts, starting with EUR; adding a currency is a migration. An order in any other currency is a permanent error.
+Each order debits `payments-clearing` and credits `sales-revenue` with `totalAmount`. A currency is supported once it has a `currencies` row and its account pair, starting with EUR; adding a currency is one migration that seeds both. An order in any other currency is a permanent error.
 
 ### 5.3 Invariants
 
 1) **Debits = credits per transaction.** Enforced by Postgres `CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED` on **both** `entries` and `transactions` (after insert), checking at commit that the transaction has at least one entry and that its debits equal its credits. The trigger on `transactions` catches a transaction with no entries. A `BEFORE INSERT` trigger on `entries` rejects an entry whose transaction was not inserted by the same DB transaction, so a committed transaction can never gain entries, not even a balanced pair. Mechanism: the trigger reads the parent row's `xmin` (the id of the DB transaction that inserted it) and requires `xmin = pg_current_xact_id()::xid` (the current DB transaction's id). This fails closed: a parent row inserted inside a savepoint carries the subtransaction's id, so its entries are rejected; the service therefore writes a ledger transaction and its entries without savepoints. The service also checks balance in code before inserting.
 2) **One currency per transaction.** Currency is stored on the transaction, not on entries. The same deferred trigger checks that every entry's account has the transaction's currency.
-3) **Immutable.** The ledger tables are `accounts`, `transactions` and `entries`. `ledger_app` has no `UPDATE`, `DELETE` or `TRUNCATE` on them. In addition, triggers raise on any `UPDATE`, `DELETE` or `TRUNCATE` of `transactions` and `entries`, and on any `DELETE`, `TRUNCATE` or change of `currency` in `accounts`, so not even the schema owner can change them without visibly dropping a trigger. `outbox` is not a ledger table: `ledger_app` may set `published_at`.
+3) **Immutable.** The ledger tables are `currencies`, `accounts`, `transactions` and `entries`. `ledger_app` has no `UPDATE`, `DELETE` or `TRUNCATE` on them. In addition, triggers raise on any `UPDATE`, `DELETE` or `TRUNCATE` of `currencies`, `transactions` and `entries`, and on any `DELETE`, `TRUNCATE` or change of `currency` in `accounts`, so not even the schema owner can change them without visibly dropping a trigger. `outbox` is not a ledger table: `ledger_app` may set `published_at`.
 4) **One transaction per order.** `UNIQUE(order_id)`.
 
 All ledger triggers raise SQLSTATE `23514` (`check_violation`), so the service classifies their errors as permanent (§5.5).
@@ -172,7 +178,7 @@ All ledger triggers raise SQLSTATE `23514` (`check_violation`), so the service c
 | Role | Used by | Privileges |
 | --- | --- | --- |
 | `ledger_owner` | Migrations only | Owns the schema |
-| `ledger_app` | The running service | `SELECT` on `accounts`; `SELECT, INSERT` on `transactions`, `entries`; `SELECT, INSERT, UPDATE (published_at)` on `outbox` |
+| `ledger_app` | The running service | `SELECT` on `currencies`, `accounts`; `SELECT, INSERT` on `transactions`, `entries`; `SELECT, INSERT, UPDATE (published_at)` on `outbox` |
 | `ledger_readonly` | Debugging | `SELECT` on all tables |
 
 - Migrations (Flyway) run as `ledger_owner` in a separate one-shot step, never at service startup. The running service never holds owner credentials.
@@ -215,8 +221,9 @@ One test per invariant, against a real Postgres (and a real RabbitMQ for messagi
 - A balanced pair of entries added to an already committed transaction is rejected.
 - An entry whose account currency differs from the transaction's is rejected.
 - An entry with `amount` ≤ 0 is rejected.
+- An account or transaction whose currency is not in `currencies` is rejected.
 - `UPDATE`, `DELETE` and `TRUNCATE` on `transactions` and `entries` are denied for `ledger_app`.
-- The append-only triggers block `UPDATE`, `DELETE` and `TRUNCATE` of `transactions` and `entries`, and `DELETE`, `TRUNCATE` and currency changes of `accounts`, even for `ledger_owner`.
+- The append-only triggers block `UPDATE`, `DELETE` and `TRUNCATE` of `currencies`, `transactions` and `entries`, and `DELETE`, `TRUNCATE` and currency changes of `accounts`, even for `ledger_owner`.
 - `ledger_readonly` can read but not write.
 - Two concurrent copies of the same message produce one transaction.
 - The same order with two different `messageId`s produces one transaction.
@@ -246,6 +253,7 @@ None open.
 
 - **Retry backoff:** in-process exponential backoff, 5 retries over about 15 s, then DLQ (§5.5). Why: simplest to build and test; covers short outages, and longer ones end in the DLQ for replay.
 - **Accounts per order:** debit `payments-clearing`, credit `sales-revenue`, one pair per currency (§5.2). Why: balances never mix currencies, and the seeded accounts define the supported currencies.
+- **Currencies as a table, not a format check** (§5.2). Why: one list of allowed codes instead of a pattern repeated in each table, and it also rejects well-formed but unsupported codes such as `XYZ`.
 - **Idempotent write:** `ON CONFLICT DO NOTHING` instead of catching a unique violation (§5.4). Why: the same database guarantee, without exception-driven flow or aborted transactions.
 - **Conflicting duplicate → DLQ** (§5.4). Why: it signals a bug upstream and must not disappear silently.
 - **Balance triggers on both tables, plus a check in code** (§5.3). Why: closes the empty-transaction hole, and the code gives clearer errors.

@@ -35,7 +35,7 @@ Environment: Java 25 (Temurin) + Maven via SDKMAN; sandbox allows Maven Central 
 | Structure | Light hexagonal: `domain` (pure Java: Money, balance rule), `application` (use case + ports), `adapters/{amqp,jdbc,outbox}`; ArchUnit enforces that domain imports no Spring or adapters |
 | Idempotency (§5.4) | `INSERT … ON CONFLICT DO NOTHING RETURNING id`; no row → look up by `message_id` or `order_id`; same order, currency and DEBIT total → write nothing, commit, ack; anything else → permanent → DLQ. READ COMMITTED |
 | Balance (§5.3.1) | Deferred constraint triggers on **both** `entries` and `transactions`: ≥1 entry, Σdebit = Σcredit, every entry's account currency = transaction currency. `BEFORE INSERT` on `entries`: parent `xmin = pg_current_xact_id()::xid`, so a committed transaction can't gain entries (no savepoints in the write path). Plus a code-side check. Triggers raise SQLSTATE 23514 |
-| Immutability (§5.3.3) | Grants (primary) **plus** BEFORE UPDATE/DELETE/TRUNCATE triggers on `transactions` and `entries` that always raise; on `accounts`, DELETE/TRUNCATE and currency changes raise. `accounts` has `UNIQUE(name, currency)` |
+| Immutability (§5.3.3) | Grants (primary) **plus** BEFORE UPDATE/DELETE/TRUNCATE triggers on `currencies`, `transactions` and `entries` that always raise; on `accounts`, DELETE/TRUNCATE and currency changes raise. `accounts` has `UNIQUE(name, currency)` |
 | Roles | `ledger_owner` (schema owner, migrations only); `ledger_app` (SELECT accounts; SELECT+INSERT transactions/entries; SELECT+INSERT+UPDATE(published_at) outbox); `ledger_readonly` (SELECT). Roles from a compose init script fed by `.env`; GRANTs in Flyway with role-name placeholders |
 | Migrations | Separate one-shot step, never at app startup (`spring.flyway.enabled=false`). Local: Flyway CLI image as compose service `ledger-migrate`, same version as Boot's Flyway. k8s Job later |
 | Accounts (§8) | Per-currency pair seeded by migration with fixed UUIDs: debit `payments-clearing`, credit `sales-revenue`; `accounts.currency` column; start with EUR; currency without accounts → permanent → DLQ |
@@ -61,9 +61,9 @@ Environment: Java 25 (Temurin) + Maven via SDKMAN; sandbox allows Maven Central 
 
 - `services/ledger/`: `pom.xml` (Boot 4.2.0 parent, Java 25; JDBC, Flyway + `flyway-database-postgresql`, Actuator, web starter, Postgres driver; test: Boot test, Testcontainers Postgres; Spotless + palantir; Surefire unit / Failsafe `*IT`); `mvnw` + `.mvn/wrapper`.
 - Code: `LedgerApplication`; `application.yaml` (datasource from env, Flyway disabled, only the health endpoint exposed).
-- Migration V1: schema (accounts with currency, transactions, entries) with CHECKs (`amount > 0`, `type`, currency format on `accounts` and `transactions`) and UNIQUEs (`message_id`, `order_id`, `(name, currency)` on `accounts`).
+- Migration V1: schema (`currencies` seeded with EUR, accounts with currency, transactions, entries) with CHECKs (`amount > 0`, `type`), currency FKs to `currencies` on `accounts` and `transactions`, and UNIQUEs (`message_id`, `order_id`, `(name, currency)` on `accounts`).
 - Local dev: root `compose.yaml` (`ledger-postgres` postgres:18 pinned, `127.0.0.1:5433`, healthcheck; `ledger-migrate` Flyway CLI pinned); root `.env.example`. Until 2c there is a single DB user: no role split yet.
-- Tests: the app boots against a migrated DB and `/actuator/health` is UP; ITs for the V1 constraints: amount ≤ 0 rejected, duplicate `message_id` / `order_id` rejected.
+- Tests: the app boots against a migrated DB and `/actuator/health` is UP; ITs for the V1 constraints: amount ≤ 0 rejected, duplicate `message_id` / `order_id` rejected, unknown currency rejected.
 - CI: `.github/workflows/ledger.yml` (changes job → `./mvnw -B verify`, setup-java Temurin 25 with Maven cache, actions SHA-pinned, `contents: read`).
 - `CLAUDE.md`: Status + commands (`./mvnw test`, `./mvnw verify` needs Docker/prompt, `docker compose up ledger-postgres ledger-migrate`, `./mvnw spring-boot:run`). README "Running it" for the ledger.
 - After merge: user marks `ledger` as a required check in the ruleset.
@@ -76,7 +76,7 @@ Environment: Java 25 (Temurin) + Maven via SDKMAN; sandbox allows Maven Central 
 ### 2c — roles, grants and append-only triggers
 
 - `deploy/compose/ledger-postgres-init.sh` (creates `ledger_owner` / `ledger_app` / `ledger_readonly` from env; reused by the ITs); `.env.example` gains their variables; compose runs `ledger-migrate` as owner.
-- Migrations: append-only triggers (BEFORE UPDATE/DELETE/TRUNCATE on `transactions` and `entries`; DELETE/TRUNCATE/currency change on `accounts`); grants with `${app_role}` / `${readonly_role}` placeholders; `idle_in_transaction_session_timeout = 30s` for `ledger_app`.
+- Migrations: append-only triggers (BEFORE UPDATE/DELETE/TRUNCATE on `currencies`, `transactions` and `entries`; DELETE/TRUNCATE/currency change on `accounts`); grants with `${app_role}` / `${readonly_role}` placeholders; `idle_in_transaction_session_timeout = 30s` for `ledger_app`.
 - `application.yaml`: app connects as `ledger_app`.
 - Tests (ITs as `ledger_app` unless noted): UPDATE/DELETE/TRUNCATE on entries and transactions denied (42501); owner UPDATE/DELETE/TRUNCATE blocked by the append-only triggers; owner can't delete an account or change its currency; readonly can SELECT, can't INSERT; app boots as `ledger_app` and health is UP.
 - `CLAUDE.md`: note which role each command uses.
