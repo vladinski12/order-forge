@@ -1,0 +1,46 @@
+# Local development only. Copy .env.example to .env, then:
+#   docker compose up ledger-postgres ledger-migrate
+services:
+  ledger-postgres:
+    # postgres:18 (18.7), the same image the ledger tests use.
+    image: postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_DB: ledger
+      POSTGRES_USER: ${LEDGER_DB_USER:?set it in .env}
+      POSTGRES_PASSWORD: ${LEDGER_DB_PASSWORD:?set it in .env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      # Postgres 18 images keep their data under this folder, not .../data.
+      - ledger-postgres-data:/var/lib/postgresql
+    healthcheck:
+      # -h forces TCP, which stays closed until first-time setup has finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs the migrations once and exits; the app never runs them itself.
+  ledger-migrate:
+    # flyway/flyway:12.11.0, the Flyway version Spring Boot 4.2.0 uses.
+    image: flyway/flyway@sha256:d24a5083a9d423bbbd5b8faa49819b6211740efef9c9d4c9d5d6307788952936
+    command: migrate
+    environment:
+      FLYWAY_URL: jdbc:postgresql://ledger-postgres:5432/ledger
+      FLYWAY_USER: ${LEDGER_DB_USER:?set it in .env}
+      FLYWAY_PASSWORD: ${LEDGER_DB_PASSWORD:?set it in .env}
+      FLYWAY_LOCATIONS: filesystem:/flyway/migrations
+    volumes:
+      - type: bind
+        source: ./services/ledger/src/main/resources/db/migration
+        target: /flyway/migrations
+        read_only: true
+        bind:
+          # Fail on a wrong path instead of creating an empty folder.
+          create_host_path: false
+    depends_on:
+      ledger-postgres:
+        condition: service_healthy
+
+volumes:
+  ledger-postgres-data:

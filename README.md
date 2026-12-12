@@ -109,7 +109,28 @@ lefthook install
 
 ## Running it
 
-Nothing runnable yet. Setup instructions will land here with the first working service.
+Only the ledger exists so far. It starts, connects to Postgres and reports its health; it doesn't process orders yet.
+
+**Prerequisites:** Java 25 and Docker. Maven comes with the project (`./mvnw`).
+
+**Run the tests** (they start their own throwaway Postgres in Docker):
+
+```sh
+cd services/ledger
+./mvnw verify
+```
+
+**Run the ledger locally:**
+
+```sh
+cp .env.example .env                                  # then change the password
+docker compose up -d ledger-postgres ledger-migrate   # start Postgres, apply migrations
+set -a; source .env; set +a                           # load the database settings
+(cd services/ledger && ./mvnw spring-boot:run)
+curl 127.0.0.1:8080/actuator/health                   # {"status":"UP",...}
+```
+
+Migrations run as their own step (`ledger-migrate`), never when the app starts. To start over with an empty database, run `docker compose down -v`; this deletes the local data.
 
 ## Repository layout
 

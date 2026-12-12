@@ -1,0 +1,78 @@
+# Builds and tests the ledger: unit tests, *IT tests against a real Postgres
+# (Testcontainers, using the runner's Docker) and the Spotless format check.
+name: ledger
+
+# No `paths:` filter: a required check whose workflow never starts blocks the
+# PR forever. The `changes` job decides instead, and a skipped job passes.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Cancel superseded runs on PRs only: on main every merge must finish its run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ledger: ${{ steps.diff.outputs.ledger }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the commit and its first parent
+          persist-credentials: false
+
+      # Pushes to main always build: a push can hold several commits, and main
+      # must never skip a ledger change. On a PR, HEAD is GitHub's merge commit,
+      # so HEAD^1 is the base branch and the diff is exactly what the PR changes.
+      # The diff runs on its own line so an error fails the step instead of
+      # skipping the build.
+      - name: Detect ledger changes
+        id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "ledger=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only HEAD^1 HEAD)
+          if grep -qE '^(services/ledger/|\.github/workflows/ledger\.yml$)' <<< "$files"; then
+            echo "ledger=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ledger=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ledger:
+    name: ledger
+    needs: changes
+    if: needs.changes.outputs.ledger == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/ledger
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+          cache-dependency-path: services/ledger/pom.xml
+
+      # --strict-checksums: a downloaded library whose checksum doesn't match
+      # fails the build instead of only logging a warning.
+      - name: Build and test
+        run: ./mvnw -B -ntp --strict-checksums verify
