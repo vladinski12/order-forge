@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: ledger
+  datasource:
+    url: ${LEDGER_DB_URL}
+    username: ${LEDGER_DB_USER}
+    password: ${LEDGER_DB_PASSWORD}
+  flyway:
+    # Migrations are a separate step, never part of app startup (SPECS §5.3).
+    enabled: false

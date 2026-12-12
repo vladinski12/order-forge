@@ -1,0 +1,66 @@
+# Builds and tests the ledger: unit tests, *IT tests against a real Postgres
+# (Testcontainers, using the runner's Docker) and the Spotless format check.
+name: ledger
+
+# No `paths:` filter: a required check whose workflow never starts blocks the
+# PR forever. The `changes` job decides instead, and a skipped job passes.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ledger: ${{ steps.diff.outputs.ledger }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the commit and its first parent
+          persist-credentials: false
+
+      # On a PR, HEAD is GitHub's merge commit, so HEAD^1 is the base branch
+      # and the diff is exactly what the PR changes. On main (squash merges),
+      # it is the merged change.
+      - name: Detect ledger changes
+        id: diff
+        run: |
+          if git diff --name-only HEAD^1 HEAD | grep -qE '^(services/ledger/|\.github/workflows/ledger\.yml$)'; then
+            echo "ledger=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ledger=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ledger:
+    name: ledger
+    needs: changes
+    if: needs.changes.outputs.ledger == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/ledger
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+          cache-dependency-path: services/ledger/pom.xml
+
+      - name: Build and test
+        run: ./mvnw -B -ntp verify
