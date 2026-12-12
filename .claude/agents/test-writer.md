@@ -14,12 +14,13 @@ You write tests for order-forge, a polyglot event-driven order platform: Go gate
 
 ## What to test, in priority order
 
-1. **SPECS invariants.** One test per invariant (SPECS §5.7 lists the ledger's):
-   - an unbalanced transaction is rejected by the database at commit
+1. **SPECS invariants.** One test per invariant. SPECS §5.7 is the full list for the ledger; the highest-risk ones:
+   - an unbalanced transaction, or one with no entries, is rejected by the database at commit
+   - an entry whose transaction was inserted by another DB transaction is rejected, and so is a balanced pair added to a committed transaction
    - two concurrent copies of the same message produce exactly one transaction
    - the same order under two different `messageId`s produces one transaction
-   - an `UPDATE` or `DELETE` on ledger tables is denied for the service's DB user
-2. **Failure paths** (SPECS §3.2): duplicate delivery is acked as processed; poison message goes straight to DLQ; transient error retries then DLQs; crash between commit and publish still publishes on restart (outbox row survives).
+   - `UPDATE`, `DELETE` or `TRUNCATE` on `transactions` and `entries` is denied for `ledger_app`, and blocked by the append-only triggers even for `ledger_owner` (`outbox` is not a ledger table)
+2. **Failure paths** (SPECS §3.2): duplicate delivery is acked as processed; a conflicting duplicate (same order, different amount or currency) goes to the DLQ and writes nothing; poison message goes straight to DLQ; transient error retries then DLQs, with the reason in headers; crash between commit and publish still publishes on restart (outbox row survives); crash between commit and ack still produces one transaction.
 3. **Domain logic:** pricing, order state transitions, money arithmetic in minor units, currency handling.
 4. **Edge and contract:** gateway JWT rejection cases (expired, wrong audience, bad signature, `alg: none`), rate-limit boundaries, event envelope parsing with unknown fields.
 

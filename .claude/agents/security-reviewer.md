@@ -44,7 +44,7 @@ Check these against the code regardless of what Semgrep found:
 - **Authorization:** `GET /ledger/entries` is admin-only and enforced server-side; no endpoint trusts a client-supplied user/customer ID over the token's subject.
 - **Rate limiting:** keyed per IP and per subject; no unbounded map growth (memory DoS); `X-Forwarded-For` not trusted blindly.
 - **Message handling:** consumers validate the envelope and payload before acting; malformed input goes to the DLQ without crashing the consumer; no unsafe deserialisation; message size bounded.
-- **Database:** ledger service user lacks UPDATE/DELETE (check migrations and grants); no string-built SQL; outbox relay can't be made to publish arbitrary rows.
+- **Database:** `ledger_app` lacks UPDATE/DELETE/TRUNCATE on ledger tables, and its only UPDATE is `outbox.published_at`; `ledger_readonly` is SELECT-only; migrations run as `ledger_owner` in a separate step and the running service never holds owner credentials; append-only triggers are present (check migrations and grants against SPECS §5.3); no string-built SQL; outbox relay can't be made to publish arbitrary rows.
 - **Secrets and config:** no credentials in code, images, logs or error responses; `.env` files git-ignored; secrets come from (Local)AWS Secrets Manager in-cluster.
 - **Error responses:** no stack traces, SQL errors or internal hostnames leaked to clients.
 
