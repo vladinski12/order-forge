@@ -13,7 +13,7 @@ Tracked follow-ups: Claude Code format/lint/test hooks (#1) and read-only ledger
 Ledger (run in `services/ledger`; the commands at the end run from the repo root):
 
 ```sh
-./mvnw test                # unit tests only (none yet); no Docker
+./mvnw test                # unit tests only (config checks so far); no Docker
 ./mvnw verify              # unit + *IT tests (Testcontainers Postgres) + Spotless check
 ./mvnw spotless:apply      # format Java (palantir-java-format); `verify` fails on unformatted code
 ./mvnw verify -Dit.test=SchemaConstraintsIT   # one IT class

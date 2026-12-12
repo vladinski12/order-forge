@@ -8,3 +8,10 @@ spring:
   flyway:
     # Migrations are a separate step, never part of app startup (SPECS §5.3).
     enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Boot's default today, stated so a later change is deliberate.
+        include: health

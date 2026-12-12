@@ -222,7 +222,7 @@ One test per invariant, against a real Postgres (and a real RabbitMQ for messagi
 - An entry whose account currency differs from the transaction's is rejected.
 - An entry with `amount` ≤ 0 is rejected.
 - An account or transaction whose currency is not in `currencies` is rejected.
-- `UPDATE`, `DELETE` and `TRUNCATE` on `transactions` and `entries` are denied for `ledger_app`.
+- `UPDATE`, `DELETE` and `TRUNCATE` on `currencies`, `transactions` and `entries` are denied for `ledger_app`.
 - The append-only triggers block `UPDATE`, `DELETE` and `TRUNCATE` of `currencies`, `transactions` and `entries`, and `DELETE`, `TRUNCATE` and currency changes of `accounts`, even for `ledger_owner`.
 - `ledger_readonly` can read but not write.
 - Two concurrent copies of the same message produce one transaction.
