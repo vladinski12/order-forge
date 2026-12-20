@@ -71,6 +71,8 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.scan != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60 # the first download of the list is slow
+    env:
+      SCARF_NO_ANALYTICS: true # the scanner reports its usage to its makers by default
     defaults:
       run:
         working-directory: services/ledger
@@ -88,6 +90,9 @@ jobs:
 
       # Caches can't be overwritten, so each run saves under a new key and
       # restores the newest one. PRs can read main's caches, but not change them.
+      # v13: if a plugin update changes the database format ("Old database schema
+      # identified"), raise it here and below in the same PR, from a branch of this
+      # repo: Dependabot's PRs have no key to download a new list.
       - name: Restore the NVD list
         id: nvd
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -119,7 +124,7 @@ jobs:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         run: |
           if ! [[ "$NVD_API_KEY" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-            echo "::error::NVD_API_KEY doesn't look like an NVD key (36 letters, digits and dashes). Check for a missing part or an extra space."
+            echo "::error::NVD_API_KEY doesn't look like an NVD key (36 letters, digits and dashes). Check for a missing part, an extra space or a line break at the end."
             exit 1
           fi
           answer=$(curl -sS --max-time 60 -o /dev/null -D - -H @<(printf 'apiKey: %s' "$NVD_API_KEY") \
