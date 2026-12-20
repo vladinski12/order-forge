@@ -34,8 +34,19 @@ jobs:
       - name: Lint PR title
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
+          config=commitlint.config.mjs
+          # Maven names alone can pass the length limit (a Spring Boot update is
+          # about 109 characters), and Dependabot can't shorten its titles.
+          if [ "$PR_AUTHOR" = "dependabot[bot]" ]; then
+            config=commitlint.dependabot.mjs
+            cat > "$config" <<'JS'
+          import base from './commitlint.config.mjs';
+          export default { ...base, rules: { ...base.rules, 'header-max-length': [0] } };
+          JS
+          fi
           printf '%s\n' "$PR_TITLE" | npx --yes \
             -p @commitlint/cli@21.2.3 \
             -p @commitlint/config-conventional@21.2.3 \
-            commitlint --verbose
+            commitlint --verbose --config "$config"

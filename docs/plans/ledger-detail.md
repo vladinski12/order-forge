@@ -47,7 +47,7 @@ Environment: Java 25 (Temurin) + Maven via SDKMAN; sandbox allows Maven Central 
 | Outbox relay | In-process poller, SKIP LOCKED, confirms + mandatory, published rows kept (no DELETE grant) |
 | Admin API (§5.6) | Deferred until after the gateway; the ledger will validate the JWT itself (resource server, admin claim server-side, no trusted gateway headers) and use keyset pagination, max 100 |
 | Tests / sandbox | Surefire unit tests sandboxed; Failsafe `*IT` via an approval prompt (Docker socket stays out of the sandbox) |
-| CI | 2a: build + test + Spotless. 2d: Semgrep (p/java, p/secrets, SARIF) + Dependabot maven. PR 3: Dependency-Check. No `paths:` filters on required workflows: a `changes` job gates jobs with `if:` |
+| CI | 2a: build + test + Spotless. 2d: Semgrep (p/java, p/secrets, p/github-actions, SARIF; findings block) + Dependabot maven. PR 3: Dependency-Check. No `paths:` filters on required workflows: a `changes` job gates jobs with `if:` |
 
 ## PR 1 — exact scope (docs only)
 
@@ -83,8 +83,9 @@ Environment: Java 25 (Temurin) + Maven via SDKMAN; sandbox allows Maven Central 
 
 ### 2d — Semgrep and Dependabot for Maven
 
-- `.github/workflows/semgrep.yml` (pinned container image, `--metrics=off`, p/java + p/secrets, SARIF upload with `security-events: write` on that job only).
-- `.github/dependabot.yml` adds maven for `/services/ledger` with a 7-day cooldown and `ci(deps)`-style prefix.
+- `.github/workflows/semgrep.yml` (image pinned by digest, `--metrics=off`, p/java + p/secrets + p/github-actions). Any finding fails the check. A separate job uploads the SARIF report; only that job has `security-events: write`.
+- `.github/dependabot.yml` adds maven for `/services/ledger` with a 7-day cooldown and a `build(deps)` prefix.
+- `.github/workflows/pr-title.yml`: no length limit for Dependabot's titles, because Maven names alone can pass 72 characters.
 - After merge: user marks `semgrep` as a required check in the ruleset.
 
 ## Verification

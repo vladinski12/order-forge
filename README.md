@@ -70,7 +70,7 @@ Target gate sequence; a failing gate blocks merge.
 | Stage | Tool | What it catches |
 | --- | --- | --- |
 | Secrets scan | gitleaks | Credentials committed by accident |
-| SAST | Semgrep (per-language rulesets) | Injection patterns, insecure crypto, authz mistakes in source |
+| SAST | Semgrep (per-language rulesets, GitHub workflows) | Injection patterns, insecure crypto, authz mistakes in source |
 | Dependency audit | npm audit / govulncheck / OWASP Dependency-Check | Known-vulnerable dependencies |
 | Container scan | Trivy | CVEs in base images and OS packages; Dockerfile misconfigurations |
 | SBOM | Syft | CycloneDX inventory of everything shipped, per image |
