@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Ledger skeleton (PR 2a): builds, migrates, tests in CI. Gateway and orders don't exist yet; add their commands here as each lands. Planned build order (README "Status"): ledger → gateway → orders → RabbitMQ DLX/replay → CI → kind → Terraform/LocalStack → supply-chain gates. Ledger PR plan: `docs/plans/ledger.md` (short) and `docs/plans/ledger-detail.md` (full scope).
+Ledger up to PR 2c: schema, balance rules, database roles; tested in CI. No messaging or use case yet. Gateway and orders don't exist yet; add their commands here as each lands. Planned build order (README "Status"): ledger → gateway → orders → RabbitMQ DLX/replay → CI → kind → Terraform/LocalStack → supply-chain gates. Ledger PR plan: `docs/plans/ledger.md` (short) and `docs/plans/ledger-detail.md` (full scope).
 
 Tracked follow-ups: Claude Code format/lint/test hooks (#1) and read-only ledger DB access (#2). Pick these up when the ledger has build/test tooling and a running Postgres.
 
@@ -18,9 +18,9 @@ Ledger (run in `services/ledger`; the commands at the end run from the repo root
 ./mvnw spotless:apply      # format Java (palantir-java-format); `verify` fails on unformatted code
 ./mvnw verify -Dit.test=SchemaConstraintsIT   # one IT class
 
-# Local database and app (repo root; needs .env copied from .env.example)
-docker compose up -d ledger-postgres ledger-migrate   # Postgres 18 on 127.0.0.1:5433, then migrations
-set -a; source .env; set +a; (cd services/ledger && ./mvnw spring-boot:run)
+# Local database and app (repo root; needs .env and services/ledger/.env copied from their .env.example)
+docker compose up -d ledger-postgres ledger-migrate   # Postgres 18 on 127.0.0.1:5433, then migrations as ledger_owner
+(cd services/ledger && set -a && source .env && set +a && ./mvnw spring-boot:run)   # runs as ledger_app
 curl 127.0.0.1:8080/actuator/health
 ```
 
@@ -52,7 +52,7 @@ Key patterns that span services (details in SPECS §3–5):
 - **Consumers ack only after DB commit.** Transient errors retry (up to 5) then DLQ; malformed messages go straight to DLQ.
 - **Idempotency via DB constraints, not locks.** Ledger inserts with `ON CONFLICT DO NOTHING` against `UNIQUE(message_id)` and `UNIQUE(order_id)`; no row back → look up by either key and ack only if it's the same order, currency and amount; anything else → DLQ (SPECS §5.4). Consumer transactions run at `READ COMMITTED`.
 - **Ledger invariants are enforced in the database:** balanced debits/credits via deferred constraint triggers on both `entries` and `transactions`; a committed transaction can't gain entries (`created_xact` and `created_at` check); `amount > 0`; currency on the transaction (not entries) and matching each entry's account; currency must exist in the `currencies` table (a foreign key, no format check); on the ledger tables (`currencies`, `accounts`, `transactions`, `entries`) no `UPDATE`/`DELETE`/`TRUNCATE` grants for `ledger_app` plus append-only triggers; no balance column. `outbox` is not a ledger table. Each invariant gets its own test (SPECS §5.7).
-- **Ledger DB roles:** `ledger_owner` runs migrations in a separate step (never at startup), `ledger_app` runs the service, `ledger_readonly` is for debugging (SPECS §5.3).
+- **Ledger DB roles** (created by `services/ledger/db/init-roles.sh`, only on an empty data folder): `ledger_owner` runs migrations in a separate step (never at startup), `ledger_app` runs the service, `ledger_readonly` is for debugging (SPECS §5.3).
 - **Event envelope:** `messageId`, `type`, `version`, `occurredAt`, `payload`. Money is integer minor units + `currency`, never floats. Consumers ignore unknown fields; new fields are optional; breaking changes bump `version`.
 
 ## Conventions

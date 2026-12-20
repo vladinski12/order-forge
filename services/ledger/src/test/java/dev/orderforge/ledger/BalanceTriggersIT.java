@@ -18,7 +18,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Balance rules of the V2 triggers and the V3 accounts (SPECS §5.3). The balance check runs at
- * commit, so these tests really commit; random ids keep them independent.
+ * commit, so these tests really commit; random ids keep them independent. They run as ledger_app
+ * unless a test says otherwise, so they also prove its grants are enough.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "spring.flyway.enabled=true")
@@ -27,18 +28,23 @@ class BalanceTriggersIT {
     private static final String CHECK_VIOLATION = "23514";
 
     @Autowired
-    private JdbcClient jdbc;
+    private JdbcClient appJdbc;
 
     @Autowired
-    private PlatformTransactionManager transactionManager;
+    private PlatformTransactionManager appTransactionManager;
 
+    @Autowired
+    private TestDatabase database;
+
+    private JdbcClient jdbc;
     private TransactionTemplate dbTransaction;
     private UUID clearing;
     private UUID revenue;
 
     @BeforeEach
     void setUp() {
-        dbTransaction = new TransactionTemplate(transactionManager);
+        jdbc = appJdbc;
+        dbTransaction = new TransactionTemplate(appTransactionManager);
         clearing = seededAccount("payments-clearing");
         revenue = seededAccount("sales-revenue");
     }
@@ -87,6 +93,7 @@ class BalanceTriggersIT {
 
     @Test
     void rejectsEntriesOnAccountsInAnotherCurrencyAtCommit() {
+        switchTo(TestDatabase.OWNER); // only the owner can add a currency and an account
         assertRejectedAtCommit("another currency", () -> {
             jdbc.sql("INSERT INTO currencies (code) VALUES ('TST')").update();
             UUID foreignAccount = UUID.randomUUID();
@@ -173,6 +180,7 @@ class BalanceTriggersIT {
     // can end up with the current id. Its creation time still gives it away.
     @Test
     void rejectsEntryForRestoredTransactionWhoseIdCameUpAgain() {
+        switchTo(TestDatabase.SUPERUSER); // only a superuser can skip triggers
         dbTransaction.executeWithoutResult(status -> {
             String currentXact = jdbc.sql("SELECT pg_current_xact_id()::text")
                     .query(String.class)
@@ -192,6 +200,7 @@ class BalanceTriggersIT {
     // Postgres looks in temporary tables first by default, so a fake "entries" could fool the check.
     @Test
     void temporaryTableCannotHideUnbalancedEntries() {
+        switchTo(TestDatabase.SUPERUSER); // the ledger's own users can't create temporary tables
         assertRejectedAtCommit("is unbalanced", () -> {
             UUID transaction = insertTransaction();
             insertEntry(transaction, clearing, 100, "DEBIT");
@@ -207,6 +216,7 @@ class BalanceTriggersIT {
     // The same trick against the late-entry check: a fake parent row that looks freshly inserted.
     @Test
     void temporaryTableCannotFakeTheParentOfLateEntry() {
+        switchTo(TestDatabase.SUPERUSER);
         UUID transaction = commitBalancedTransaction();
 
         dbTransaction.executeWithoutResult(status -> {
@@ -221,6 +231,12 @@ class BalanceTriggersIT {
                     () -> insertEntry(transaction, clearing, 1, "DEBIT"));
             status.setRollbackOnly();
         });
+    }
+
+    private void switchTo(String user) {
+        var session = database.connectAs(user);
+        jdbc = session.jdbc();
+        dbTransaction = new TransactionTemplate(session.transactionManager());
     }
 
     private UUID commitBalancedTransaction() {

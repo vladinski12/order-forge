@@ -146,6 +146,7 @@ A trigger always sets `created_at` and `created_xact`, whatever the client sends
 - `account_id`: UUID, NOT NULL, FK → `accounts.id`
 - `amount`: BIGINT, NOT NULL, `CHECK (amount > 0)`
 - `type`: TEXT, NOT NULL, `CHECK (type IN ('DEBIT','CREDIT'))`
+- `created_at`: TIMESTAMPTZ, NOT NULL, default `now()`; `ledger_app` may not set it (§5.3)
 
 #### `outbox`
 
@@ -171,7 +172,7 @@ Each order debits `payments-clearing` and credits `sales-revenue` with `totalAmo
 
 1) **Debits = credits per transaction.** Enforced by Postgres `CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED` on **both** `entries` and `transactions` (after insert), checking at commit that the transaction has at least one entry and that its debits equal its credits. The trigger on `transactions` catches a transaction with no entries. A `BEFORE INSERT` trigger on `entries` rejects an entry whose transaction was not inserted by the same DB transaction, so a committed transaction can never gain entries, not even a balanced pair. Mechanism: a `BEFORE INSERT` trigger on `transactions` sets `created_xact` to `pg_current_xact_id()` (the current DB transaction's id) and `created_at` to `now()` (its start time), and the trigger on `entries` requires both to equal the parent's. The id is 64-bit, so it never wraps around, and it is the top-level id, so savepoints don't affect it. Ids start again in a new database cluster, so after a dump and restore an old row's id can come up again; its `created_at` still can't match. This fails closed: an entry whose parent doesn't exist or isn't visible yet is rejected too, before the foreign key is checked. The trigger functions pin `search_path` with `pg_temp` last, so a temporary table can't stand in for a ledger table. The service also checks balance in code before inserting.
 2) **One currency per transaction.** Currency is stored on the transaction, not on entries. The same deferred trigger checks that every entry's account has the transaction's currency.
-3) **Immutable.** The ledger tables are `currencies`, `accounts`, `transactions` and `entries`. `ledger_app` has no `UPDATE`, `DELETE` or `TRUNCATE` on them. In addition, triggers raise on any `UPDATE`, `DELETE` or `TRUNCATE` of `currencies`, `transactions` and `entries`, and on any `DELETE`, `TRUNCATE` or change of `currency` in `accounts`, so not even the schema owner can change them without visibly dropping a trigger. `outbox` is not a ledger table: `ledger_app` may set `published_at`.
+3) **Immutable.** The ledger tables are `currencies`, `accounts`, `transactions` and `entries`. `ledger_app` has no `UPDATE`, `DELETE` or `TRUNCATE` on them. In addition, triggers raise on any `UPDATE`, `DELETE` or `TRUNCATE` of `currencies`, `transactions` and `entries`, and on any `DELETE`, `TRUNCATE` or change of `currency` in `accounts`, so these statements fail for the schema owner too, unless a migration visibly drops a trigger. Structure changes by the owner (`DROP TABLE`, `ALTER COLUMN ... USING`) don't fire triggers; review every migration for them. `outbox` is not a ledger table: `ledger_app` may set `published_at`.
 4) **One transaction per order.** `UNIQUE(order_id)`.
 
 All ledger triggers raise SQLSTATE `23514` (`check_violation`), so the service classifies their errors as permanent (§5.5).
@@ -181,12 +182,15 @@ All ledger triggers raise SQLSTATE `23514` (`check_violation`), so the service c
 | Role | Used by | Privileges |
 | --- | --- | --- |
 | `ledger_owner` | Migrations only | Owns the schema |
-| `ledger_app` | The running service | `SELECT` on `currencies`, `accounts`; `SELECT, INSERT` on `transactions`, `entries`; `SELECT, INSERT, UPDATE (published_at)` on `outbox` |
+| `ledger_app` | The running service | `SELECT` on `currencies`, `accounts`; `SELECT, INSERT` on `transactions`, `entries` (no `INSERT` on `entries.created_at`); `SELECT, INSERT, UPDATE (published_at)` on `outbox` |
 | `ledger_readonly` | Debugging | `SELECT` on all tables |
 
 - Migrations (Flyway) run as `ledger_owner` in a separate one-shot step, never at service startup. The running service never holds owner credentials.
-- Roles and their passwords are created outside migrations (locally by a compose init script fed from `.env`). The `GRANT`s live in migrations.
-- `ledger_app` has `idle_in_transaction_session_timeout` set (30 s), so a transaction stuck waiting on the broker can't hold locks and a connection indefinitely.
+- Roles and their passwords are created outside migrations, by a superuser (locally and in the tests by `services/ledger/db/init-roles.sh`). The `GRANT`s live in migrations and use the role names above directly.
+- No ledger role is a superuser or a member of another role, and only `ledger_owner` owns anything.
+- None of the three may create temporary tables: they are found before real ones, so they could stand in for ledger tables in the service's own queries. Nor may they create large objects (files stored inside Postgres), which table permissions don't cover.
+- The service's environment holds only the `ledger_app` password. Locally it has its own `services/ledger/.env`, separate from the one `compose.yaml` reads.
+- `ledger_app` has `idle_in_transaction_session_timeout` set (30 s) by the same script, because `ledger_owner` may not change another role. With it, a transaction stuck waiting on the broker can't hold locks and a connection indefinitely.
 
 ### 5.4 Idempotency
 
@@ -226,7 +230,9 @@ One test per invariant, against a real Postgres (and a real RabbitMQ for messagi
 - An entry whose account currency differs from the transaction's is rejected.
 - An entry with `amount` ≤ 0 is rejected.
 - An account or transaction whose currency is not in `currencies` is rejected.
-- `UPDATE`, `DELETE` and `TRUNCATE` on `currencies`, `transactions` and `entries` are denied for `ledger_app`.
+- `UPDATE`, `DELETE` and `TRUNCATE` on every ledger table, and `INSERT` on `currencies` and `accounts`, are denied for `ledger_app` (SQLSTATE `42501`). Its grants are exactly the ones in §5.3.
+- `ledger_app` can't disable triggers, switch to another role, or create tables, temporary ones included. Neither it nor `ledger_readonly` can create large objects.
+- `ledger_app` can't set `created_at` on an entry.
 - The append-only triggers block `UPDATE`, `DELETE` and `TRUNCATE` of `currencies`, `transactions` and `entries`, and `DELETE`, `TRUNCATE` and currency changes of `accounts`, even for `ledger_owner`.
 - `ledger_readonly` can read but not write.
 - Two concurrent copies of the same message produce one transaction.
@@ -269,6 +275,11 @@ None open.
 - **Fanout DLX; DLQ republish counts only if confirmed and routed** (§4.3, §5.5). Why: the broker confirms unroutable messages too, so a confirm alone could ack a message that never reached the DLQ.
 - **Quorum queue delivery limit 10, at-least-once dead-lettering** (§4.3). Why: bounds a requeue loop without the broker dropping the message.
 - **Deterministic DB errors are permanent** (§5.5). Why: retrying them only blocks a consumer thread for 15 s before the same failure.
+- **Role names written directly in migrations** (§5.3). Why: they are fixed by this spec, so placeholders would only add configuration.
+- **No temporary tables for ledger roles** (§5.3). Why: they could trick the service's own queries; the triggers are already protected.
+- **The service can't set `entries.created_at`** (§5.3). Why: a compromised service could otherwise back-date entries; a missing permission needs no extra trigger and fails with a clear error.
+- **No large objects for ledger roles** (§5.3). Why: even a read-only user could fill the disk with them, and the ledger doesn't use them.
+- **A separate local env file for the service** (§5.3). Why: one shared file would hand the running service the owner's password.
 - **Three roles; migrations as a separate step** (§5.3). Why: a compromised service can't drop the triggers or grant itself `UPDATE`.
 - **DLQ by republishing with reason headers** (§5.5). Why: whoever inspects or replays the DLQ sees why each message is there.
 - **Producer-owned exchanges, consumer-owned queues** (§4.3). Why: ownership mirrors database-per-service, and replay can target a single queue.

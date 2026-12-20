@@ -6,13 +6,23 @@ services:
     image: postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     environment:
       POSTGRES_DB: ledger
-      POSTGRES_USER: ${LEDGER_DB_USER:?set it in .env}
-      POSTGRES_PASSWORD: ${LEDGER_DB_PASSWORD:?set it in .env}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LEDGER_POSTGRES_PASSWORD:?set it in .env}
+      LEDGER_OWNER_PASSWORD: ${LEDGER_OWNER_PASSWORD:?set it in .env}
+      LEDGER_APP_PASSWORD: ${LEDGER_APP_PASSWORD:?set it in .env}
+      LEDGER_READONLY_PASSWORD: ${LEDGER_READONLY_PASSWORD:?set it in .env}
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
       # Postgres 18 images keep their data under this folder, not .../data.
       - ledger-postgres-data:/var/lib/postgresql
+      # Creates the three database users; runs only when the data folder is empty.
+      - type: bind
+        source: ./services/ledger/db/init-roles.sh
+        target: /docker-entrypoint-initdb.d/init-roles.sh
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       # -h forces TCP, which stays closed until first-time setup has finished.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
@@ -27,8 +37,8 @@ services:
     command: migrate
     environment:
       FLYWAY_URL: jdbc:postgresql://ledger-postgres:5432/ledger
-      FLYWAY_USER: ${LEDGER_DB_USER:?set it in .env}
-      FLYWAY_PASSWORD: ${LEDGER_DB_PASSWORD:?set it in .env}
+      FLYWAY_USER: ledger_owner
+      FLYWAY_PASSWORD: ${LEDGER_OWNER_PASSWORD:?set it in .env}
       FLYWAY_LOCATIONS: filesystem:/flyway/migrations
     volumes:
       - type: bind

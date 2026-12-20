@@ -3,8 +3,9 @@ spring:
     name: ledger
   datasource:
     url: ${LEDGER_DB_URL}
-    username: ${LEDGER_DB_USER}
-    password: ${LEDGER_DB_PASSWORD}
+    # Fixed, so the service can't be started as the owner or superuser by mistake (SPECS §5.3).
+    username: ledger_app
+    password: ${LEDGER_APP_PASSWORD}
   flyway:
     # Migrations are a separate step, never part of app startup (SPECS §5.3).
     enabled: false

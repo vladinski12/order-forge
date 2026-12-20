@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.sql.SQLException;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -14,15 +16,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 
 /**
  * Rules of the V1 schema (SPECS §5.2).
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "spring.flyway.enabled=true")
-// Every test rolls back, so rows never leak between tests and commit-time triggers never fire.
-@Transactional
 class SchemaConstraintsIT {
 
     private static final String CHECK_VIOLATION = "23514";
@@ -30,7 +31,26 @@ class SchemaConstraintsIT {
     private static final String FOREIGN_KEY_VIOLATION = "23503";
 
     @Autowired
+    private TestDatabase database;
+
     private JdbcClient jdbc;
+    private PlatformTransactionManager transactionManager;
+    private TransactionStatus transaction;
+
+    // As the owner, because the app may not add accounts or currencies.
+    // Every test rolls back, so rows never leak between tests and commit-time triggers never fire.
+    @BeforeEach
+    void begin() {
+        var session = database.connectAs(TestDatabase.OWNER);
+        jdbc = session.jdbc();
+        transactionManager = session.transactionManager();
+        transaction = transactionManager.getTransaction(null);
+    }
+
+    @AfterEach
+    void rollBack() {
+        transactionManager.rollback(transaction);
+    }
 
     @Test
     void acceptsValidRows() {
