@@ -11,6 +11,13 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'E
 \getenv app_password LEDGER_APP_PASSWORD
 \getenv readonly_password LEDGER_READONLY_PASSWORD
 
+-- Postgres logs the text of failed statements, which here would include a password.
+SET log_statement = 'none';
+SET log_min_error_statement = 'panic';
+
+-- All or nothing: Postgres never runs this script again, so a half-finished setup would stay.
+BEGIN;
+
 CREATE ROLE ledger_owner LOGIN PASSWORD :'owner_password';
 CREATE ROLE ledger_app LOGIN PASSWORD :'app_password';
 CREATE ROLE ledger_readonly LOGIN PASSWORD :'readonly_password';
@@ -25,4 +32,6 @@ ALTER SCHEMA public OWNER TO ledger_owner;
 -- Temporary tables are found before real ones, so they could stand in for ledger tables in the
 -- service's own queries. Postgres lets every user create them by default.
 REVOKE TEMPORARY ON DATABASE :"DBNAME" FROM PUBLIC;
+
+COMMIT;
 EOSQL

@@ -62,6 +62,7 @@ class PermissionsIT {
                 "SET session_replication_role = replica",
                 "SET ROLE ledger_owner",
                 "CREATE TABLE public.extra (id INT)",
+                "CREATE SCHEMA extra",
                 "CREATE TEMPORARY TABLE entries (id INT)",
             })
     void appCannotGetAroundTheTriggers(String sql) {
@@ -69,15 +70,9 @@ class PermissionsIT {
     }
 
     // The complete list, so any extra grant fails here even if no other test tries to use it.
-    // Grantee 0 is PUBLIC, which includes ledger_app.
     @Test
     void appHasExactlyTheseGrants() {
-        assertThat(query(app, """
-                        SELECT c.relname || ' ' || acl.privilege_type
-                        FROM pg_class AS c CROSS JOIN LATERAL aclexplode(c.relacl) AS acl
-                        WHERE c.relnamespace = 'public'::regnamespace
-                            AND acl.grantee IN (0, 'ledger_app'::regrole)
-                        """))
+        assertThat(grantsTo("ledger_app"))
                 .containsExactlyInAnyOrder(
                         "currencies SELECT",
                         "accounts SELECT",
@@ -85,6 +80,11 @@ class PermissionsIT {
                         "transactions INSERT",
                         "entries SELECT",
                         "entries INSERT");
+    }
+
+    @Test
+    void readonlyHasOnlySelectGrants() {
+        assertThat(grantsTo("ledger_readonly")).isNotEmpty().allMatch(grant -> grant.endsWith(" SELECT"));
     }
 
     @Test
@@ -105,15 +105,21 @@ class PermissionsIT {
                 .isEmpty();
     }
 
-    // An owner can drop the triggers, so neither the app nor the debugging user may own anything.
+    // An owner can drop a trigger or replace its function, so neither the app nor the debugging
+    // user may own anything at all. pg_shdepend lists the owner of every object.
     @Test
-    void onlyLedgerOwnerOwnsTheSchemaAndItsTables() {
+    void appAndReadonlyOwnNothing() {
         assertThat(query(app, """
-                        SELECT DISTINCT relowner::regrole::text FROM pg_class
-                        WHERE relnamespace = 'public'::regnamespace
-                        UNION
-                        SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname = 'public'
-                        """)).containsExactly("ledger_owner");
+                        SELECT classid::regclass || ' ' || objid FROM pg_shdepend
+                        WHERE deptype = 'o'
+                            AND refobjid IN ('ledger_app'::regrole, 'ledger_readonly'::regrole)
+                        """)).isEmpty();
+    }
+
+    @Test
+    void ledgerOwnerOwnsTheSchema() {
+        assertThat(query(app, "SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname = 'public'"))
+                .containsExactly("ledger_owner");
     }
 
     @Test
@@ -136,11 +142,17 @@ class PermissionsIT {
             owner.jdbc().sql("CREATE TABLE added_later (id INT)").update();
 
             assertThat(query(owner.jdbc(), """
-                            SELECT r FROM unnest(ARRAY['ledger_app', 'ledger_readonly']) AS r
-                            WHERE has_table_privilege(r, 'added_later', 'SELECT')
-                            """)).containsExactly("ledger_readonly");
+                            SELECT grantee::regrole || ' ' || privilege_type
+                            FROM pg_class CROSS JOIN LATERAL aclexplode(relacl)
+                            WHERE oid = 'added_later'::regclass AND grantee <> relowner
+                            """)).containsExactly("ledger_readonly SELECT");
             status.setRollbackOnly();
         });
+    }
+
+    @Test
+    void ownerCannotCreateTemporaryTables() {
+        assertDenied(database.connectAs(TestDatabase.OWNER).jdbc(), "CREATE TEMPORARY TABLE entries (id INT)");
     }
 
     @ParameterizedTest
@@ -157,6 +169,26 @@ class PermissionsIT {
             })
     void readonlyCannotWrite(String sql) {
         assertDenied(database.connectAs(TestDatabase.READONLY).jdbc(), sql);
+    }
+
+    /**
+     * Grants on tables and on single columns, which Postgres stores apart. Grantee 0 is PUBLIC,
+     * which includes every user.
+     */
+    private List<String> grantsTo(String user) {
+        return app.sql("""
+                        SELECT c.relname || ' ' || acl.privilege_type
+                        FROM pg_class AS c CROSS JOIN LATERAL aclexplode(c.relacl) AS acl
+                        WHERE c.relnamespace = 'public'::regnamespace
+                            AND acl.grantee IN (0, :user::regrole)
+                        UNION ALL
+                        SELECT c.relname || '.' || col.attname || ' ' || acl.privilege_type
+                        FROM pg_attribute AS col
+                        JOIN pg_class AS c ON c.oid = col.attrelid
+                        CROSS JOIN LATERAL aclexplode(col.attacl) AS acl
+                        WHERE c.relnamespace = 'public'::regnamespace
+                            AND acl.grantee IN (0, :user::regrole)
+                        """).param("user", user).query(String.class).list();
     }
 
     private static List<String> query(JdbcClient user, String sql) {

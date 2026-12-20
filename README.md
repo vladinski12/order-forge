@@ -130,7 +130,7 @@ docker compose up -d ledger-postgres ledger-migrate   # start Postgres, create i
 curl 127.0.0.1:8080/actuator/health                   # {"status":"UP",...}
 ```
 
-There are two files so the service never gets the password of the database owner. The database has three users: `ledger_owner` runs the migrations, `ledger_app` runs the service, and `ledger_readonly` is for debugging. They are created on the first start only, so changing a password in `.env` later needs an empty database (below).
+There are two files so the service never gets the password of the database owner. The database has three users: `ledger_owner` runs the migrations, `ledger_app` runs the service, and `ledger_readonly` is for debugging. They are created on the first start only. If you change a password in `.env` later, if the first start failed, or if your local database is older than these users, start over with an empty database (below).
 
 Migrations run as their own step (`ledger-migrate`), never when the app starts. To start over with an empty database, run `docker compose down -v`; this deletes the local data.
 

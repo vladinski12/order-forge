@@ -8,7 +8,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -47,30 +47,30 @@ class AppendOnlyIT {
     }
 
     // TRUNCATE needs CASCADE here: without it, the foreign keys reject it before the trigger runs.
+    // CASCADE also fires the triggers of other tables, so the test checks which one answered.
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "UPDATE currencies SET code = code",
-                "DELETE FROM currencies",
-                "TRUNCATE currencies CASCADE",
-                "UPDATE transactions SET order_id = order_id",
-                "DELETE FROM transactions",
-                "TRUNCATE transactions CASCADE",
-                "UPDATE entries SET amount = amount",
-                "DELETE FROM entries",
-                "TRUNCATE entries",
-                "DELETE FROM accounts",
-                "TRUNCATE accounts CASCADE",
-            })
-    void ownerCannotChangeLedgerData(String sql) {
-        assertBlocked(sql);
+    @CsvSource(delimiter = '|', textBlock = """
+            UPDATE currencies SET code = code           | UPDATE on currencies
+            DELETE FROM currencies                      | DELETE on currencies
+            TRUNCATE currencies CASCADE                 | TRUNCATE on currencies
+            UPDATE transactions SET order_id = order_id | UPDATE on transactions
+            DELETE FROM transactions                    | DELETE on transactions
+            TRUNCATE transactions CASCADE               | TRUNCATE on transactions
+            UPDATE entries SET amount = amount          | UPDATE on entries
+            DELETE FROM entries                         | DELETE on entries
+            TRUNCATE entries                            | TRUNCATE on entries
+            DELETE FROM accounts                        | DELETE on accounts
+            TRUNCATE accounts CASCADE                   | TRUNCATE on accounts
+            """)
+    void ownerCannotChangeLedgerData(String sql, String blocked) {
+        assertBlocked(sql, blocked);
     }
 
     @Test
     void ownerCannotMoveAccountToAnotherCurrency() {
         owner.sql("INSERT INTO currencies (code) VALUES ('TST')").update();
 
-        assertBlocked("UPDATE accounts SET currency = 'TST' WHERE name = 'sales-revenue'");
+        assertBlocked("UPDATE accounts SET currency = 'TST' WHERE name = 'sales-revenue'", "UPDATE on accounts");
     }
 
     @Test
@@ -80,10 +80,10 @@ class AppendOnlyIT {
                 .isEqualTo(1);
     }
 
-    private void assertBlocked(String sql) {
+    private void assertBlocked(String sql, String blocked) {
         assertThatThrownBy(() -> owner.sql(sql).update()).rootCause().isInstanceOfSatisfying(SQLException.class, e -> {
             assertThat(e.getSQLState()).isEqualTo(CHECK_VIOLATION);
-            assertThat(e.getMessage()).contains("ledger data never changes");
+            assertThat(e.getMessage()).contains(blocked + " is not allowed");
         });
     }
 }
