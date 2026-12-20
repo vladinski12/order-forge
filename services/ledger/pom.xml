@@ -29,6 +29,7 @@
 	<properties>
 		<java.version>25</java.version>
 		<spotless.version>3.12.0</spotless.version>
+		<dependency-check.version>13.1.0</dependency-check.version>
 		<archunit.version>1.5.1</archunit.version>
 		<palantir-java-format.version>2.103.0</palantir-java-format.version>
 	</properties>
@@ -127,6 +128,30 @@
 						</goals>
 					</execution>
 				</executions>
+			</plugin>
+			<!-- Compares the libraries with the NVD list of known security holes. Not part of `verify`,
+			     because it needs a large download; CI runs it (.github/workflows/dependency-check.yml). -->
+			<plugin>
+				<groupId>org.owasp</groupId>
+				<artifactId>dependency-check-maven</artifactId>
+				<version>${dependency-check.version}</version>
+				<configuration>
+					<!-- Written out so .mvn/maven.config can't switch it off. -->
+					<failOnError>true</failOnError>
+					<!-- High and critical; lower ones are only in the report. Test libraries and Maven
+					     plugins aren't scanned (the plugin's default): they don't ship. -->
+					<failBuildOnCVSS>7</failBuildOnCVSS>
+					<suppressionFiles>
+						<suppressionFile>${project.basedir}/dependency-check-suppressions.xml</suppressionFile>
+					</suppressionFiles>
+					<!-- Not nvdApiKey: Maven's debug log would print it. -->
+					<nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>
+					<!-- Second source of known holes; needs its own account. -->
+					<ossIndexAnalyzerEnabled>false</ossIndexAnalyzerEnabled>
+					<!-- JavaScript libraries; the ledger has none. -->
+					<retireJsAnalyzerEnabled>false</retireJsAnalyzerEnabled>
+					<versionCheckEnabled>false</versionCheckEnabled>
+				</configuration>
 			</plugin>
 		</plugins>
 	</build>

@@ -1,0 +1,184 @@
+# Compares the ledger's libraries with the NVD list of known security holes.
+# Severity 7 or higher fails the check; accept an exception, with a reason and an
+# end date, in services/ledger/dependency-check-suppressions.xml.
+#
+# Runs on main download the list with the NVD key and save it in the cache. PRs
+# use that copy, because forks and Dependabot get no repository secrets.
+name: dependency-check
+
+on:
+  # No `paths:` filter here: a required check whose workflow never starts blocks
+  # the PR forever. The `changes` job decides instead, and a skipped job passes.
+  pull_request:
+  # Not a PR, so nothing waits for this one and a filter is safe.
+  push:
+    branches: [main]
+    paths:
+      - services/ledger/pom.xml
+      - services/ledger/dependency-check-suppressions.xml
+      - services/ledger/mvnw
+      - services/ledger/.mvn/**
+      - .github/workflows/dependency-check.yml
+  # Nightly: new holes turn up in libraries we already use.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel superseded runs on PRs only.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: dependency-changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scan: ${{ steps.diff.outputs.scan }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the commit and its first parent
+          persist-credentials: false
+
+      # On a PR, HEAD is GitHub's merge commit, so HEAD^1 is the base branch. The
+      # diff runs on its own line so an error fails the step instead of skipping
+      # the scan. Maven's own files count too: a setting there can change the scan.
+      - name: Detect library changes
+        id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "scan=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only HEAD^1 HEAD)
+          if grep -qE '^(services/ledger/(pom\.xml|dependency-check-suppressions\.xml|mvnw|\.mvn/.+)|\.github/workflows/dependency-check\.yml)$' <<< "$files"; then
+            echo "scan=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "scan=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  dependency-check:
+    name: dependency-check
+    needs: changes
+    # Not `== 'true'`: if `changes` fails, scan anyway. A skipped job would pass.
+    if: ${{ !cancelled() && needs.changes.outputs.scan != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60 # the first download of the list is slow
+    env:
+      SCARF_NO_ANALYTICS: true # the scanner reports its usage to its makers by default
+    defaults:
+      run:
+        working-directory: services/ledger
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+          cache-dependency-path: services/ledger/pom.xml
+
+      # Caches can't be overwritten, so each run saves under a new key and
+      # restores the newest one. PRs can read main's caches, but not change them.
+      # v13: if a plugin update changes the database format ("Old database schema
+      # identified"), raise it here and below in the same PR, from a branch of this
+      # repo: Dependabot's PRs have no key to download a new list.
+      - name: Restore the NVD list
+        id: nvd
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nvd
+          key: nvd-v13-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nvd-v13-
+
+      - name: Choose whether to update the list
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SAVED_LIST: ${{ steps.nvd.outputs.cache-matched-key }}
+          HAS_KEY: ${{ secrets.NVD_API_KEY != '' }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$SAVED_LIST" ]; then
+            echo "update=false" >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_KEY" = "true" ]; then
+            echo "update=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No NVD_API_KEY, so the list can't be downloaded. Check the secret, or run this workflow on main first and then re-run this check."
+            exit 1
+          fi
+
+      # The scanner's own error for a rejected key doesn't say what is wrong.
+      - name: Check the NVD key
+        if: steps.mode.outputs.update == 'true'
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          if ! [[ "$NVD_API_KEY" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "::error::NVD_API_KEY doesn't look like an NVD key (36 letters, digits and dashes). Check for a missing part, an extra space or a line break at the end."
+            exit 1
+          fi
+          answer=$(curl -sS --max-time 60 -o /dev/null -D - -H @<(printf 'apiKey: %s' "$NVD_API_KEY") \
+            'https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1' | tr -d '\r' | grep -iE '^(HTTP|message:)') || true
+          echo "$answer"
+          if grep -qi 'invalid apikey' <<< "$answer"; then
+            echo "::error::The NVD rejected NVD_API_KEY. Open the activation link in the NVD's email, or request a new key."
+            exit 1
+          fi
+
+      - name: Update the NVD list
+        if: steps.mode.outputs.update == 'true'
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: ./mvnw -B -ntp --strict-checksums dependency-check:update-only -DdataDirectory="$RUNNER_TEMP/nvd"
+
+      - name: Note when the list was updated
+        if: steps.mode.outputs.update == 'true'
+        run: date +%s > "$RUNNER_TEMP/nvd/updated-at"
+
+      # Before the scan, so a finding doesn't throw the download away. Not on PRs:
+      # later runs of that PR would keep using its own old copy instead of main's.
+      - name: Save the NVD list
+        if: steps.mode.outputs.update == 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nvd
+          key: nvd-v13-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # If the nightly run keeps failing, PRs must not stay green on an old list.
+      - name: Check the list's age
+        run: |
+          updated=$(cat "$RUNNER_TEMP/nvd/updated-at")
+          days=$(( ($(date +%s) - updated) / 86400 ))
+          echo "The NVD list is $days day(s) old."
+          if [ "$days" -ge 7 ]; then
+            echo "::error::The NVD list is $days days old. Fix the nightly dependency-check run on main first."
+            exit 1
+          fi
+
+      # Fails when there is no list, instead of reporting "no findings". skip=false
+      # is set here because the pom or .mvn/maven.config could turn the scan off,
+      # and only the command line overrides both. No report means no scan.
+      - name: Scan
+        run: |
+          ./mvnw -B -ntp --strict-checksums dependency-check:check -Ddependency-check.skip=false \
+            -DautoUpdate=false -DdataDirectory="$RUNNER_TEMP/nvd"
+          test -s target/dependency-check-report.html
+
+      - name: Keep the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-check-report
+          path: services/ledger/target/dependency-check-report.html
+          if-no-files-found: ignore
+          retention-days: 14

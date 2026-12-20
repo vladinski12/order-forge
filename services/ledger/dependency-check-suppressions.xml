@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Accepted exceptions for Dependency-Check. Each one needs:
+    - notes: why it is a false match, or why the hole can't be reached here
+    - until: an end date at most 6 months away; after it the finding fails CI again
+    - the narrowest match: one library (packageUrl) and one hole (cve)
+
+  <suppress until="2027-06-01">
+    <notes>False match: CVE-2027-0000 is about the server, we use only the client.</notes>
+    <packageUrl regex="true">^pkg:maven/org\.example/example-client@.*$</packageUrl>
+    <cve>CVE-2027-0000</cve>
+  </suppress>
+-->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+</suppressions>

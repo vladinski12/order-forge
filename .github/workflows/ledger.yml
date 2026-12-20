@@ -12,9 +12,10 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on PRs only: on main every merge must finish its run.
+# Cancel superseded runs on PRs only. On main each commit gets its own group,
+# because GitHub also cancels a waiting run when a newer one joins its group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -54,7 +55,8 @@ jobs:
   ledger:
     name: ledger
     needs: changes
-    if: needs.changes.outputs.ledger == 'true'
+    # Not `== 'true'`: if `changes` fails, build anyway. A skipped job would pass.
+    if: ${{ !cancelled() && needs.changes.outputs.ledger != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:

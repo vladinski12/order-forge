@@ -14,7 +14,7 @@ Environment: Java 25 (Temurin) + Maven via SDKMAN; sandbox allows Maven Central 
    - **2b feat(ledger): balance triggers and seeded accounts**: `Money`, the code-side balance rule and their unit tests are written by hand by the author; Claude writes the triggers, their ITs and ArchUnit.
    - **2c feat(ledger): roles, grants and append-only triggers**. Unblocks #2.
    - **2d ci: Semgrep and Dependabot for Maven**.
-3. **ci(ledger): OWASP Dependency-Check**: Maven plugin 13.x, NVD data cached via actions/cache, suppression file. Needs the user to add the `NVD_API_KEY` repo secret in the GitHub UI. With Semgrep from 2d, unblocks #6.
+3. **ci(ledger): OWASP Dependency-Check**: Maven plugin 13.x, fails at CVSS 7 or higher; suppression file with a reason and an end date per entry; OSS Index off. Runs on main (nightly and when the libraries change) download the NVD data with the `NVD_API_KEY` secret and save it with actions/cache; PRs that change the libraries scan with that copy, without the key. With Semgrep from 2d, unblocks #6. After merge: user marks `dependency-check` as a required check.
 4. **#1 Claude Code hooks**: PostToolUse Spotless apply/check on `services/ledger/**/*.java`; Stop runs `./mvnw test` when ledger files changed; `stop_hook_active` guard.
 5. **#2 read-only DB access**: `ledger_readonly` already exists from 2c; verify sandboxed `psql` reaches `127.0.0.1:5433`, document in CLAUDE.md.
 6. **feat(ledger): record order idempotently with outbox row**: RecordOrder use case; `transactions` insert with `ON CONFLICT DO NOTHING RETURNING id`; entries; outbox row; one DB tx. Code-side balance check. Conflict check (same order, different amount/currency → `ConflictingDuplicateException`, permanent). Migration adds `outbox` + grants.
@@ -47,7 +47,7 @@ Environment: Java 25 (Temurin) + Maven via SDKMAN; sandbox allows Maven Central 
 | Outbox relay | In-process poller, SKIP LOCKED, confirms + mandatory, published rows kept (no DELETE grant) |
 | Admin API (§5.6) | Deferred until after the gateway; the ledger will validate the JWT itself (resource server, admin claim server-side, no trusted gateway headers) and use keyset pagination, max 100 |
 | Tests / sandbox | Surefire unit tests sandboxed; Failsafe `*IT` via an approval prompt (Docker socket stays out of the sandbox) |
-| CI | 2a: build + test + Spotless. 2d: Semgrep (p/java, p/secrets, p/github-actions, SARIF; findings block) + Dependabot maven. PR 3: Dependency-Check. No `paths:` filters on required workflows: a `changes` job gates jobs with `if:` |
+| CI | 2a: build + test + Spotless. 2d: Semgrep (p/java, p/secrets, p/github-actions, SARIF; findings block) + Dependabot maven. PR 3: Dependency-Check (nightly, and on PRs that change libraries). No `paths:` filters on required workflows: a `changes` job gates jobs with `if:` |
 
 ## PR 1 — exact scope (docs only)
 
