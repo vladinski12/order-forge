@@ -61,15 +61,28 @@ class BalancedTransactionTest {
                 .hasMessageContaining("same currency");
     }
 
-    // With plain addition these three debits wrap around to exactly 0 and look balanced.
     @Test
-    void rejectsTotalThatOverflows() {
+    void acceptsBalancedAmountsThatSumToMoreThanLong() {
+        List<Entry> entries = List.of(
+                entry(EntryType.DEBIT, Long.MAX_VALUE, "EUR"),
+                entry(EntryType.DEBIT, Long.MAX_VALUE, "EUR"),
+                entry(EntryType.CREDIT, Long.MAX_VALUE, "EUR"),
+                entry(EntryType.CREDIT, Long.MAX_VALUE, "EUR"));
+
+        assertThat(new BalancedTransaction(entries).entries()).isEqualTo(entries);
+    }
+
+    // As longs, these three debits wrap around to exactly 0 and look balanced.
+    @Test
+    void rejectsDebitsThatWouldWrapAroundToZero() {
         List<Entry> entries = List.of(
                 entry(EntryType.DEBIT, Long.MAX_VALUE, "EUR"),
                 entry(EntryType.DEBIT, Long.MAX_VALUE, "EUR"),
                 entry(EntryType.DEBIT, 2, "EUR"));
 
-        assertThatThrownBy(() -> new BalancedTransaction(entries)).isInstanceOf(ArithmeticException.class);
+        assertThatThrownBy(() -> new BalancedTransaction(entries))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("not balanced");
     }
 
     @Test

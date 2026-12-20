@@ -190,6 +190,24 @@ class BalanceTriggersIT {
         });
     }
 
+    // The same trick against the late-entry check: a fake parent row that looks freshly inserted.
+    @Test
+    void temporaryTableCannotFakeTheParentOfLateEntry() {
+        UUID transaction = commitBalancedTransaction();
+
+        dbTransaction.executeWithoutResult(status -> {
+            jdbc.sql("""
+                            CREATE TEMPORARY TABLE transactions ON COMMIT DROP AS
+                            SELECT id, pg_current_xact_id() AS created_xact FROM public.transactions
+                            """).update();
+
+            assertRejected(
+                    "was not inserted by the current DB transaction",
+                    () -> insertEntry(transaction, clearing, 1, "DEBIT"));
+            status.setRollbackOnly();
+        });
+    }
+
     private UUID commitBalancedTransaction() {
         return dbTransaction.execute(status -> insertBalancedTransaction());
     }

@@ -1,5 +1,6 @@
 package dev.orderforge.ledger.domain;
 
+import java.math.BigInteger;
 import java.util.List;
 
 public record BalancedTransaction(List<Entry> entries) {
@@ -17,13 +18,16 @@ public record BalancedTransaction(List<Entry> entries) {
         if (!entries.stream().allMatch(entry -> entry.amount().currency().equals(currency))) {
             throw new IllegalArgumentException("All entries must have the same currency");
         }
-        long totalMinorUnits = entries.stream()
-                .mapToLong(entry -> entry.type() == EntryType.DEBIT
-                        ? entry.amount().minorUnits()
-                        : -entry.amount().minorUnits())
-                .reduce(0, Math::addExact);
-        if (totalMinorUnits != 0) {
+        // BigInteger, because a sum of longs can overflow.
+        BigInteger totalMinorUnits =
+                entries.stream().map(BalancedTransaction::signedMinorUnits).reduce(BigInteger.ZERO, BigInteger::add);
+        if (totalMinorUnits.signum() != 0) {
             throw new IllegalArgumentException("Transaction is not balanced: total minor units = " + totalMinorUnits);
         }
+    }
+
+    private static BigInteger signedMinorUnits(Entry entry) {
+        BigInteger minorUnits = BigInteger.valueOf(entry.amount().minorUnits());
+        return entry.type() == EntryType.DEBIT ? minorUnits : minorUnits.negate();
     }
 }
