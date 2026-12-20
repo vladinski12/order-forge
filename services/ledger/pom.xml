@@ -136,6 +136,8 @@
 				<artifactId>dependency-check-maven</artifactId>
 				<version>${dependency-check.version}</version>
 				<configuration>
+					<!-- Written out so .mvn/maven.config can't switch it off. -->
+					<failOnError>true</failOnError>
 					<!-- High and critical; lower ones are only in the report. -->
 					<failBuildOnCVSS>7</failBuildOnCVSS>
 					<suppressionFiles>

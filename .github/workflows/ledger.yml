@@ -55,7 +55,8 @@ jobs:
   ledger:
     name: ledger
     needs: changes
-    if: needs.changes.outputs.ledger == 'true'
+    # Not `== 'true'`: if `changes` fails, build anyway. A skipped job would pass.
+    if: ${{ !cancelled() && needs.changes.outputs.ledger != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:

@@ -16,6 +16,8 @@ on:
     paths:
       - services/ledger/pom.xml
       - services/ledger/dependency-check-suppressions.xml
+      - services/ledger/mvnw
+      - services/ledger/.mvn/**
       - .github/workflows/dependency-check.yml
   # Nightly: new holes turn up in libraries we already use.
   schedule:
@@ -45,7 +47,7 @@ jobs:
 
       # On a PR, HEAD is GitHub's merge commit, so HEAD^1 is the base branch. The
       # diff runs on its own line so an error fails the step instead of skipping
-      # the scan.
+      # the scan. Maven's own files count too: a setting there can change the scan.
       - name: Detect library changes
         id: diff
         env:
@@ -56,7 +58,7 @@ jobs:
             exit 0
           fi
           files=$(git diff --name-only HEAD^1 HEAD)
-          if grep -qE '^(services/ledger/(pom\.xml|dependency-check-suppressions\.xml)|\.github/workflows/dependency-check\.yml)$' <<< "$files"; then
+          if grep -qE '^(services/ledger/(pom\.xml|dependency-check-suppressions\.xml|mvnw|\.mvn/.+)|\.github/workflows/dependency-check\.yml)$' <<< "$files"; then
             echo "scan=true" >> "$GITHUB_OUTPUT"
           else
             echo "scan=false" >> "$GITHUB_OUTPUT"
@@ -65,7 +67,8 @@ jobs:
   dependency-check:
     name: dependency-check
     needs: changes
-    if: needs.changes.outputs.scan == 'true'
+    # Not `== 'true'`: if `changes` fails, scan anyway. A skipped job would pass.
+    if: ${{ !cancelled() && needs.changes.outputs.scan != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60 # the first download of the list is slow
     defaults:
@@ -109,23 +112,62 @@ jobs:
             exit 1
           fi
 
+      # The scanner's own error for a rejected key doesn't say what is wrong.
+      - name: Check the NVD key
+        if: steps.mode.outputs.update == 'true'
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          if ! [[ "$NVD_API_KEY" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "::error::NVD_API_KEY doesn't look like an NVD key (36 letters, digits and dashes). Check for a missing part or an extra space."
+            exit 1
+          fi
+          answer=$(curl -sS --max-time 60 -o /dev/null -D - -H @<(printf 'apiKey: %s' "$NVD_API_KEY") \
+            'https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1' | tr -d '\r' | grep -iE '^(HTTP|message:)') || true
+          echo "$answer"
+          if grep -qi 'invalid apikey' <<< "$answer"; then
+            echo "::error::The NVD rejected NVD_API_KEY. Open the activation link in the NVD's email, or request a new key."
+            exit 1
+          fi
+
       - name: Update the NVD list
         if: steps.mode.outputs.update == 'true'
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         run: ./mvnw -B -ntp --strict-checksums dependency-check:update-only -DdataDirectory="$RUNNER_TEMP/nvd"
 
-      # Before the scan, so a finding doesn't throw the download away.
-      - name: Save the NVD list
+      - name: Note when the list was updated
         if: steps.mode.outputs.update == 'true'
+        run: date +%s > "$RUNNER_TEMP/nvd/updated-at"
+
+      # Before the scan, so a finding doesn't throw the download away. Not on PRs:
+      # later runs of that PR would keep using its own old copy instead of main's.
+      - name: Save the NVD list
+        if: steps.mode.outputs.update == 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/nvd
           key: nvd-v13-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # Fails when there is no list, instead of reporting "no findings".
+      # If the nightly run keeps failing, PRs must not stay green on an old list.
+      - name: Check the list's age
+        run: |
+          updated=$(cat "$RUNNER_TEMP/nvd/updated-at")
+          days=$(( ($(date +%s) - updated) / 86400 ))
+          echo "The NVD list is $days day(s) old."
+          if [ "$days" -ge 7 ]; then
+            echo "::error::The NVD list is $days days old. Fix the nightly dependency-check run on main first."
+            exit 1
+          fi
+
+      # Fails when there is no list, instead of reporting "no findings". skip=false
+      # is set here because the pom or .mvn/maven.config could turn the scan off,
+      # and only the command line overrides both. No report means no scan.
       - name: Scan
-        run: ./mvnw -B -ntp --strict-checksums dependency-check:check -DautoUpdate=false -DdataDirectory="$RUNNER_TEMP/nvd"
+        run: |
+          ./mvnw -B -ntp --strict-checksums dependency-check:check -Ddependency-check.skip=false \
+            -DautoUpdate=false -DdataDirectory="$RUNNER_TEMP/nvd"
+          test -s target/dependency-check-report.html
 
       - name: Keep the report
         if: ${{ !cancelled() }}
