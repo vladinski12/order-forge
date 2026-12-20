@@ -12,33 +12,38 @@ ADD COLUMN created_xact XID8 NOT NULL DEFAULT pg_current_xact_id();
 
 ALTER TABLE transactions ALTER COLUMN created_xact DROP DEFAULT;
 
-CREATE FUNCTION set_transaction_created_xact() RETURNS TRIGGER
+CREATE FUNCTION stamp_transaction() RETURNS TRIGGER
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
-    -- Overwrites whatever the client sent, so the value can't be forged.
+    -- Overwrites whatever the client sent, so neither value can be forged.
     NEW.created_xact := pg_current_xact_id();
+    NEW.created_at := now();
     RETURN NEW;
 END;
 $$;
 
-CREATE TRIGGER set_created_xact
+CREATE TRIGGER stamp_transaction
 BEFORE INSERT ON transactions
-FOR EACH ROW EXECUTE FUNCTION set_transaction_created_xact();
+FOR EACH ROW EXECUTE FUNCTION stamp_transaction();
 
 CREATE FUNCTION reject_entry_from_another_db_transaction() RETURNS TRIGGER
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp
 AS $$
-DECLARE
-    parent_xact XID8;
 BEGIN
-    SELECT created_xact INTO parent_xact FROM transactions WHERE id = NEW.transaction_id;
-
-    -- IS DISTINCT FROM also rejects a parent we can't see. Leaving that case to the foreign key
-    -- would let the entry in if another session committed the parent between the two checks.
-    IF parent_xact IS DISTINCT FROM pg_current_xact_id() THEN
+    -- The time is checked too because ids restart in a new cluster: after a dump and restore, a
+    -- new DB transaction can get the id of an old row, but never its time. now() is the start of
+    -- the DB transaction, so it is the same for every statement in it.
+    -- A parent we can't see is rejected as well. Leaving that case to the foreign key would let
+    -- the entry in if another session committed the parent between the two checks.
+    IF NOT EXISTS (
+        SELECT FROM transactions
+        WHERE id = NEW.transaction_id
+            AND created_xact = pg_current_xact_id()
+            AND created_at = now()
+    ) THEN
         RAISE EXCEPTION 'transaction % was not inserted by the current DB transaction', NEW.transaction_id
             USING ERRCODE = 'check_violation';
     END IF;

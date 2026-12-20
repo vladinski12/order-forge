@@ -156,21 +156,35 @@ class BalanceTriggersIT {
     }
 
     @Test
-    void ignoresCreatedXactSentByTheClient() {
+    void ignoresCreationIdAndTimeSentByTheClient() {
         dbTransaction.executeWithoutResult(status -> {
-            UUID transaction = UUID.randomUUID();
-            jdbc.sql("""
-                            INSERT INTO transactions (id, message_id, order_id, currency, created_xact)
-                            VALUES (?, ?, ?, 'EUR', '1')
-                            """)
-                    .params(transaction, UUID.randomUUID().toString(), UUID.randomUUID())
-                    .update();
+            UUID transaction = insertTransactionCreatedAs("1", "2020-01-01T00:00:00Z");
 
-            assertThat(jdbc.sql("SELECT created_xact = pg_current_xact_id() FROM transactions WHERE id = ?")
-                            .param(transaction)
-                            .query(Boolean.class)
-                            .single())
+            assertThat(jdbc.sql("""
+                                    SELECT created_xact = pg_current_xact_id() AND created_at = now()
+                                    FROM transactions WHERE id = ?
+                                    """).param(transaction).query(Boolean.class).single())
                     .isTrue();
+            status.setRollbackOnly();
+        });
+    }
+
+    // A restore into a new cluster keeps the old ids while the counter starts again, so an old row
+    // can end up with the current id. Its creation time still gives it away.
+    @Test
+    void rejectsEntryForRestoredTransactionWhoseIdCameUpAgain() {
+        dbTransaction.executeWithoutResult(status -> {
+            String currentXact = jdbc.sql("SELECT pg_current_xact_id()::text")
+                    .query(String.class)
+                    .single();
+            // Like a restore, this inserts the row without firing triggers.
+            jdbc.sql("SET LOCAL session_replication_role = replica").update();
+            UUID transaction = insertTransactionCreatedAs(currentXact, "2020-01-01T00:00:00Z");
+            jdbc.sql("SET LOCAL session_replication_role = origin").update();
+
+            assertRejected(
+                    "was not inserted by the current DB transaction",
+                    () -> insertEntry(transaction, clearing, 1, "DEBIT"));
             status.setRollbackOnly();
         });
     }
@@ -198,7 +212,8 @@ class BalanceTriggersIT {
         dbTransaction.executeWithoutResult(status -> {
             jdbc.sql("""
                             CREATE TEMPORARY TABLE transactions ON COMMIT DROP AS
-                            SELECT id, pg_current_xact_id() AS created_xact FROM public.transactions
+                            SELECT id, pg_current_xact_id() AS created_xact, now() AS created_at
+                            FROM public.transactions
                             """).update();
 
             assertRejected(
@@ -223,6 +238,17 @@ class BalanceTriggersIT {
         UUID id = UUID.randomUUID();
         jdbc.sql("INSERT INTO transactions (id, message_id, order_id, currency) VALUES (?, ?, ?, 'EUR')")
                 .params(id, UUID.randomUUID().toString(), UUID.randomUUID())
+                .update();
+        return id;
+    }
+
+    private UUID insertTransactionCreatedAs(String createdXact, String createdAt) {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                        INSERT INTO transactions (id, message_id, order_id, currency, created_xact, created_at)
+                        VALUES (?, ?, ?, 'EUR', ?::xid8, ?::timestamptz)
+                        """)
+                .params(id, UUID.randomUUID().toString(), UUID.randomUUID(), createdXact, createdAt)
                 .update();
         return id;
     }
