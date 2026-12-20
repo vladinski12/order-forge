@@ -12,9 +12,10 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on PRs only: on main every merge must finish its run.
+# Cancel superseded runs on PRs only. On main each commit gets its own group,
+# because GitHub also cancels a waiting run when a newer one joins its group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
