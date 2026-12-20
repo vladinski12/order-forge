@@ -7,8 +7,20 @@ updates:
     # Let a release age before adopting it (supply-chain hygiene).
     cooldown:
       default-days: 7
-    # No groups: a grouped title appends "in the <name> group", which pushes
-    # it past the 72-char header limit that pr-title enforces.
+    # No groups: each update gets its own PR, so a bad one can be left out.
     commit-message:
       prefix: ci
       include: scope # -> "ci(deps): bump ..."
+
+  # When an update changes Spring Boot's Flyway or Testcontainers version, update
+  # the images pinned by hand in the same PR: flyway/flyway in compose.yaml, and
+  # ryuk in services/ledger/src/test/resources/testcontainers.properties.
+  - package-ecosystem: maven
+    directory: /services/ledger
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope # -> "build(deps): bump ..."

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Ledger up to PR 2c: schema, balance rules, database roles; tested in CI. No messaging or use case yet. Gateway and orders don't exist yet; add their commands here as each lands. Planned build order (README "Status"): ledger → gateway → orders → RabbitMQ DLX/replay → CI → kind → Terraform/LocalStack → supply-chain gates. Ledger PR plan: `docs/plans/ledger.md` (short) and `docs/plans/ledger-detail.md` (full scope).
+Ledger up to PR 2c: schema, balance rules, database roles; tested and scanned (Semgrep) in CI. No messaging or use case yet. Gateway and orders don't exist yet; add their commands here as each lands. Planned build order (README "Status"): ledger → gateway → orders → RabbitMQ DLX/replay → CI → kind → Terraform/LocalStack → supply-chain gates. Ledger PR plan: `docs/plans/ledger.md` (short) and `docs/plans/ledger-detail.md` (full scope).
 
 Tracked follow-ups: Claude Code format/lint/test hooks (#1) and read-only ledger DB access (#2). Pick these up when the ledger has build/test tooling and a running Postgres.
 
@@ -59,5 +59,6 @@ Key patterns that span services (details in SPECS §3–5):
 
 - **Commits:** Conventional Commits enforced by commitlint (`commitlint.config.mjs`). Types: `feat fix test refactor docs chore ci build perf`. Preferred scopes: `ledger gateway orders deploy ci docs deps`. Header ≤ 72 chars.
 - **Hooks:** lefthook (`lefthook install` once per clone). Pre-commit runs gitleaks on staged changes; commit-msg runs commitlint via `npx` (no root `package.json`).
+- **Semgrep:** any finding fails CI (`.github/workflows/semgrep.yml`). Fix it; if it's a false positive, add `nosemgrep: <rule-id>` with the reason in a comment. Only the folders in `.semgrepignore` (test code) are skipped. A PR can change that file, add `nosemgrep` or edit the workflow, so check for those before merging someone else's PR.
 - **Formatting:** `.editorconfig`. 2-space default; tabs for Go; 4 spaces for Java/Kotlin/Gradle.
 - **Secrets:** local dev uses git-ignored `.env` files (commit only `.env.example`); in-cluster secrets come from (Local)AWS Secrets Manager, never baked into images.
