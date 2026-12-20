@@ -29,6 +29,7 @@
 	<properties>
 		<java.version>25</java.version>
 		<spotless.version>3.12.0</spotless.version>
+		<archunit.version>1.5.1</archunit.version>
 		<palantir-java-format.version>2.103.0</palantir-java-format.version>
 	</properties>
 	<dependencies>
@@ -86,6 +87,12 @@
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.tngtech.archunit</groupId>
+			<artifactId>archunit</artifactId>
+			<version>${archunit.version}</version>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

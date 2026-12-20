@@ -123,11 +123,12 @@ class SchemaConstraintsIT {
         assertThatCode(() -> insertAccount(name, "TST")).doesNotThrowAnyException();
     }
 
+    // The V2 trigger on entries rejects it before the foreign key is checked.
     @Test
     void rejectsEntryForUnknownTransaction() {
         UUID account = insertAccount(randomName(), "EUR");
 
-        assertRejected(FOREIGN_KEY_VIOLATION, () -> insertEntry(UUID.randomUUID(), account, 1, "DEBIT"));
+        assertRejected(CHECK_VIOLATION, () -> insertEntry(UUID.randomUUID(), account, 1, "DEBIT"));
     }
 
     @Test

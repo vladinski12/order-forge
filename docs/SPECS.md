@@ -134,7 +134,10 @@ Balance = sum of the account's entries. No balance column. Accounts are seeded b
 - `message_id`: TEXT, NOT NULL, UNIQUE, 1 to 128 characters
 - `order_id`: UUID, NOT NULL, UNIQUE
 - `currency`: CHAR(3), NOT NULL, FK → `currencies.code`
-- `created_at`: TIMESTAMPTZ, NOT NULL, default `now()`
+- `created_at`: TIMESTAMPTZ, NOT NULL, the start time of the DB transaction that inserted the row
+- `created_xact`: XID8, NOT NULL, the id of that DB transaction
+
+A trigger always sets `created_at` and `created_xact`, whatever the client sends (§5.3).
 
 #### `entries`
 
@@ -166,7 +169,7 @@ Each order debits `payments-clearing` and credits `sales-revenue` with `totalAmo
 
 ### 5.3 Invariants
 
-1) **Debits = credits per transaction.** Enforced by Postgres `CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED` on **both** `entries` and `transactions` (after insert), checking at commit that the transaction has at least one entry and that its debits equal its credits. The trigger on `transactions` catches a transaction with no entries. A `BEFORE INSERT` trigger on `entries` rejects an entry whose transaction was not inserted by the same DB transaction, so a committed transaction can never gain entries, not even a balanced pair. Mechanism: the trigger reads the parent row's `xmin` (the id of the DB transaction that inserted it) and requires `xmin = pg_current_xact_id()::xid` (the current DB transaction's id). This fails closed: a parent row inserted inside a savepoint carries the subtransaction's id, so its entries are rejected; the service therefore writes a ledger transaction and its entries without savepoints. The service also checks balance in code before inserting.
+1) **Debits = credits per transaction.** Enforced by Postgres `CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED` on **both** `entries` and `transactions` (after insert), checking at commit that the transaction has at least one entry and that its debits equal its credits. The trigger on `transactions` catches a transaction with no entries. A `BEFORE INSERT` trigger on `entries` rejects an entry whose transaction was not inserted by the same DB transaction, so a committed transaction can never gain entries, not even a balanced pair. Mechanism: a `BEFORE INSERT` trigger on `transactions` sets `created_xact` to `pg_current_xact_id()` (the current DB transaction's id) and `created_at` to `now()` (its start time), and the trigger on `entries` requires both to equal the parent's. The id is 64-bit, so it never wraps around, and it is the top-level id, so savepoints don't affect it. Ids start again in a new database cluster, so after a dump and restore an old row's id can come up again; its `created_at` still can't match. This fails closed: an entry whose parent doesn't exist or isn't visible yet is rejected too, before the foreign key is checked. The trigger functions pin `search_path` with `pg_temp` last, so a temporary table can't stand in for a ledger table. The service also checks balance in code before inserting.
 2) **One currency per transaction.** Currency is stored on the transaction, not on entries. The same deferred trigger checks that every entry's account has the transaction's currency.
 3) **Immutable.** The ledger tables are `currencies`, `accounts`, `transactions` and `entries`. `ledger_app` has no `UPDATE`, `DELETE` or `TRUNCATE` on them. In addition, triggers raise on any `UPDATE`, `DELETE` or `TRUNCATE` of `currencies`, `transactions` and `entries`, and on any `DELETE`, `TRUNCATE` or change of `currency` in `accounts`, so not even the schema owner can change them without visibly dropping a trigger. `outbox` is not a ledger table: `ledger_app` may set `published_at`.
 4) **One transaction per order.** `UNIQUE(order_id)`.
@@ -219,6 +222,7 @@ One test per invariant, against a real Postgres (and a real RabbitMQ for messagi
 - A transaction with no entries is rejected at commit.
 - An entry whose transaction was inserted by another DB transaction is rejected by the `BEFORE INSERT` trigger at insert time, before any balance check runs.
 - A balanced pair of entries added to an already committed transaction is rejected.
+- An entry for a restored transaction whose `created_xact` equals the current id is rejected, because its `created_at` differs.
 - An entry whose account currency differs from the transaction's is rejected.
 - An entry with `amount` ≤ 0 is rejected.
 - An account or transaction whose currency is not in `currencies` is rejected.
@@ -259,6 +263,8 @@ None open.
 - **Balance triggers on both tables, plus a check in code** (§5.3). Why: closes the empty-transaction hole, and the code gives clearer errors.
 - **Append-only triggers on top of grants** (§5.3). Why: even a migration run as the owner can't rewrite history silently.
 - **Committed transactions can't gain entries** (`BEFORE INSERT` trigger on `entries`, §5.3). Why: a balanced pair added later would pass the balance check and silently double an order's amount.
+- **`created_xact` column instead of `xmin`** (§5.3). Why: `xmin` is 32-bit and wraps around, so a new DB transaction could one day match an old ledger transaction and add entries to it.
+- **Creation time checked next to `created_xact`** (§5.3). Why: after a restore into a new cluster an old id can come up again, and this keeps old transactions closed without relying on a manual restore step.
 - **Conflict check by both keys** (§5.4). Why: a reused `messageId` for a different order must not be acked as "already processed".
 - **Fanout DLX; DLQ republish counts only if confirmed and routed** (§4.3, §5.5). Why: the broker confirms unroutable messages too, so a confirm alone could ack a message that never reached the DLQ.
 - **Quorum queue delivery limit 10, at-least-once dead-lettering** (§4.3). Why: bounds a requeue loop without the broker dropping the message.
