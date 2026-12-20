@@ -1,0 +1,5 @@
+# Replaces Semgrep's default list, which skips any folder named test, build or
+# vendor, even inside production code. List only what is meant to be skipped.
+
+# Test code isn't shipped; gitleaks still checks it for secrets.
+services/ledger/src/test/

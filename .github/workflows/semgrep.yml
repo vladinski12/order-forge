@@ -12,9 +12,10 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on PRs only: on main every merge must finish its run.
+# Cancel superseded runs on PRs only. On main each commit gets its own group,
+# because GitHub also cancels a waiting run when a newer one joins its group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -33,7 +34,8 @@ jobs:
       # The scanner sees the code read-only and gets no token. safe.directory:
       # the files belong to another user than the container's, and without it git
       # refuses to list them. --strict: a file that can't be parsed fails the
-      # check instead of being skipped quietly.
+      # check instead of being skipped quietly. --max-target-bytes 0: no size limit,
+      # for the same reason. .semgrepignore lists the only files left out.
       - name: Scan
         run: |
           mkdir -p "$RUNNER_TEMP/semgrep"
@@ -42,6 +44,7 @@ jobs:
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
             "$SEMGREP_IMAGE" \
             semgrep scan --error --strict --metrics=off --disable-version-check \
+              --max-target-bytes 0 \
               --config p/java --config p/secrets --config p/github-actions \
               --sarif-output=/out/semgrep.sarif
 
@@ -76,7 +79,15 @@ jobs:
           name: semgrep-sarif
           path: ${{ runner.temp }}/semgrep
 
+      # Semgrep keeps silenced findings in the report, and GitHub would show them
+      # as open alerts.
+      - name: Drop findings silenced with nosemgrep
+        run: |
+          cd "$RUNNER_TEMP/semgrep"
+          jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
+            semgrep.sarif > upload.sarif
+
       - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
-          sarif_file: ${{ runner.temp }}/semgrep/semgrep.sarif
+          sarif_file: ${{ runner.temp }}/semgrep/upload.sarif
           category: semgrep
