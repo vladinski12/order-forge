@@ -33,5 +33,9 @@ ALTER SCHEMA public OWNER TO ledger_owner;
 -- service's own queries. Postgres lets every user create them by default.
 REVOKE TEMPORARY ON DATABASE :"DBNAME" FROM PUBLIC;
 
+-- Large objects (files stored inside Postgres) aren't covered by table permissions: by default
+-- even a read-only user can create them and fill the disk. The ledger doesn't use them.
+REVOKE EXECUTE ON FUNCTION lo_creat(INTEGER), lo_create(OID), lo_from_bytea(OID, BYTEA) FROM PUBLIC;
+
 COMMIT;
 EOSQL

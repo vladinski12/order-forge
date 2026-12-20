@@ -55,6 +55,22 @@ class PermissionsIT {
         assertDenied(app, sql);
     }
 
+    @Test
+    void appCannotBackdateEntry() {
+        assertDenied(app, """
+                INSERT INTO entries (id, transaction_id, account_id, amount, type, created_at)
+                VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1, 'DEBIT', '2001-01-01')
+                """);
+    }
+
+    // Table permissions don't cover large objects, so they could fill the disk.
+    @ParameterizedTest
+    @ValueSource(strings = {"SELECT lo_creat(-1)", "SELECT lo_create(0)", "SELECT lo_from_bytea(0, 'x')"})
+    void appAndReadonlyCannotCreateLargeObjects(String sql) {
+        assertDenied(app, sql);
+        assertDenied(database.connectAs(TestDatabase.READONLY).jdbc(), sql);
+    }
+
     // Each of these would let a compromised service get around the triggers.
     @ParameterizedTest
     @ValueSource(
@@ -79,7 +95,11 @@ class PermissionsIT {
                         "transactions SELECT",
                         "transactions INSERT",
                         "entries SELECT",
-                        "entries INSERT");
+                        "entries.id INSERT",
+                        "entries.transaction_id INSERT",
+                        "entries.account_id INSERT",
+                        "entries.amount INSERT",
+                        "entries.type INSERT");
     }
 
     @Test
