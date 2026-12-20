@@ -20,6 +20,11 @@ class ApplicationConfigTest {
     }
 
     @Test
+    void serviceAlwaysConnectsAsLedgerApp() throws Exception {
+        assertThat(property("spring.datasource.username")).isEqualTo("ledger_app");
+    }
+
+    @Test
     void onlyHealthEndpointIsExposed() throws Exception {
         assertThat(property("management.endpoints.web.exposure.include")).isEqualTo("health");
     }

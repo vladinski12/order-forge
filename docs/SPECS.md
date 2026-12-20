@@ -185,8 +185,11 @@ All ledger triggers raise SQLSTATE `23514` (`check_violation`), so the service c
 | `ledger_readonly` | Debugging | `SELECT` on all tables |
 
 - Migrations (Flyway) run as `ledger_owner` in a separate one-shot step, never at service startup. The running service never holds owner credentials.
-- Roles and their passwords are created outside migrations (locally by a compose init script fed from `.env`). The `GRANT`s live in migrations.
-- `ledger_app` has `idle_in_transaction_session_timeout` set (30 s), so a transaction stuck waiting on the broker can't hold locks and a connection indefinitely.
+- Roles and their passwords are created outside migrations, by a superuser (locally and in the tests by `services/ledger/db/init-roles.sh`). The `GRANT`s live in migrations and use the role names above directly.
+- No ledger role is a superuser or a member of another role, and only `ledger_owner` owns anything.
+- None of the three may create temporary tables: they are found before real ones, so they could stand in for ledger tables in the service's own queries.
+- The service's environment holds only the `ledger_app` password. Locally it has its own `services/ledger/.env`, separate from the one `compose.yaml` reads.
+- `ledger_app` has `idle_in_transaction_session_timeout` set (30 s) by the same script, because `ledger_owner` may not change another role. With it, a transaction stuck waiting on the broker can't hold locks and a connection indefinitely.
 
 ### 5.4 Idempotency
 
@@ -226,7 +229,8 @@ One test per invariant, against a real Postgres (and a real RabbitMQ for messagi
 - An entry whose account currency differs from the transaction's is rejected.
 - An entry with `amount` ≤ 0 is rejected.
 - An account or transaction whose currency is not in `currencies` is rejected.
-- `UPDATE`, `DELETE` and `TRUNCATE` on `currencies`, `transactions` and `entries` are denied for `ledger_app`.
+- `UPDATE`, `DELETE` and `TRUNCATE` on every ledger table, and `INSERT` on `currencies` and `accounts`, are denied for `ledger_app` (SQLSTATE `42501`). Its grants are exactly the ones in §5.3.
+- `ledger_app` can't disable triggers, switch to another role, or create tables, temporary ones included.
 - The append-only triggers block `UPDATE`, `DELETE` and `TRUNCATE` of `currencies`, `transactions` and `entries`, and `DELETE`, `TRUNCATE` and currency changes of `accounts`, even for `ledger_owner`.
 - `ledger_readonly` can read but not write.
 - Two concurrent copies of the same message produce one transaction.
@@ -269,6 +273,9 @@ None open.
 - **Fanout DLX; DLQ republish counts only if confirmed and routed** (§4.3, §5.5). Why: the broker confirms unroutable messages too, so a confirm alone could ack a message that never reached the DLQ.
 - **Quorum queue delivery limit 10, at-least-once dead-lettering** (§4.3). Why: bounds a requeue loop without the broker dropping the message.
 - **Deterministic DB errors are permanent** (§5.5). Why: retrying them only blocks a consumer thread for 15 s before the same failure.
+- **Role names written directly in migrations** (§5.3). Why: they are fixed by this spec, so placeholders would only add configuration.
+- **No temporary tables for ledger roles** (§5.3). Why: they could trick the service's own queries; the triggers are already protected.
+- **A separate local env file for the service** (§5.3). Why: one shared file would hand the running service the owner's password.
 - **Three roles; migrations as a separate step** (§5.3). Why: a compromised service can't drop the triggers or grant itself `UPDATE`.
 - **DLQ by republishing with reason headers** (§5.5). Why: whoever inspects or replays the DLQ sees why each message is there.
 - **Producer-owned exchanges, consumer-owned queues** (§4.3). Why: ownership mirrors database-per-service, and replay can target a single queue.

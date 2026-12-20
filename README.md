@@ -123,12 +123,14 @@ cd services/ledger
 **Run the ledger locally:**
 
 ```sh
-cp .env.example .env                                  # then change the password
-docker compose up -d ledger-postgres ledger-migrate   # start Postgres, apply migrations
-set -a; source .env; set +a                           # load the database settings
-(cd services/ledger && ./mvnw spring-boot:run)
+cp .env.example .env                                  # then change the passwords
+cp services/ledger/.env.example services/ledger/.env  # then set the same LEDGER_APP_PASSWORD
+docker compose up -d ledger-postgres ledger-migrate   # start Postgres, create its users, apply migrations
+(cd services/ledger && set -a && source .env && set +a && ./mvnw spring-boot:run)
 curl 127.0.0.1:8080/actuator/health                   # {"status":"UP",...}
 ```
+
+There are two files so the service never gets the password of the database owner. The database has three users: `ledger_owner` runs the migrations, `ledger_app` runs the service, and `ledger_readonly` is for debugging. They are created on the first start only, so changing a password in `.env` later needs an empty database (below).
 
 Migrations run as their own step (`ledger-migrate`), never when the app starts. To start over with an empty database, run `docker compose down -v`; this deletes the local data.
 
